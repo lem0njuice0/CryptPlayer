@@ -66,7 +66,7 @@ struct FileDetailSheet: View {
                                 isFavorite ? "お気に入りから削除" : "お気に入りに追加",
                                 systemImage: isFavorite ? "star.slash" : "star.fill"
                             )
-                            .foregroundStyle(isFavorite ? .secondary : .yellow)
+                            .foregroundStyle(isFavorite ? Color.secondary : Color.yellow)
                         }
 
                         if let progress {

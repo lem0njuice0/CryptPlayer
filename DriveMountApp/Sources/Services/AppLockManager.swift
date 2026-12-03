@@ -11,9 +11,10 @@ final class AppLockManager: ObservableObject {
 
     private let prefs: SecurityPreferences
 
-    init(prefs: SecurityPreferences = .shared) {
-        self.prefs = prefs
-        self.isLocked = prefs.appLockEnabled
+    init(prefs: SecurityPreferences? = nil) {
+        let resolved = prefs ?? .shared
+        self.prefs = resolved
+        self.isLocked = resolved.appLockEnabled
     }
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
