@@ -32,8 +32,8 @@ jobs:
       - name: Prepare Go module dependencies
         working-directory: go-rclone-bridge
         run: |
-          go get golang.org/x/mobile/bind
           go mod tidy
+          go get golang.org/x/mobile/bind@latest
 
       - name: Build Librclone.xcframework (ios + iossimulator)
         working-directory: go-rclone-bridge
