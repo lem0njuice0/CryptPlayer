@@ -1,0 +1,267 @@
+name: Release CryptPlayer (iOS IPA + Android APK)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build iOS Unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: true
+          cache-dependency-path: go-rclone-bridge/go.mod
+
+      - name: Install gomobile and gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/gomobile" init
+
+      - name: Patch gopsutil/v3 for iOS and build Librclone.xcframework
+        working-directory: go-rclone-bridge
+        run: |
+          go mod tidy
+          GOPSUTIL_DIR="$(go list -m -f '{{.Dir}}' github.com/shirou/gopsutil/v3)"
+          rm -rf third_party/gopsutil
+          mkdir -p third_party
+          cp -R "$GOPSUTIL_DIR" third_party/gopsutil
+          chmod -R u+w third_party/gopsutil
+
+          python3 - <<'PY'
+          import pathlib
+
+          root = pathlib.Path("third_party/gopsutil")
+          for cfile in list(root.rglob("*.c")) + list(root.rglob("*.h")):
+              cfile.unlink()
+
+          cpu_dir = root / "cpu"
+          if cpu_dir.exists():
+              for dfile in cpu_dir.glob("*darwin*.go"):
+                  dfile.unlink()
+              fallback = cpu_dir / "cpu_fallback.go"
+              if fallback.exists():
+                  fb_lines = []
+                  saw_gobuild = False
+                  for l in fallback.read_text(encoding="utf-8").splitlines():
+                      s = l.strip()
+                      if s.startswith("//go:build "):
+                          expr = s[len("//go:build "):].strip()
+                          fb_lines.append(f"//go:build ios || ({expr})")
+                          saw_gobuild = True
+                      elif s.startswith("// +build "):
+                          continue
+                      else:
+                          fb_lines.append(l)
+                  if not saw_gobuild:
+                      fb_lines.insert(0, "//go:build ios || (!darwin && !linux && !freebsd && !openbsd && !solaris && !windows)")
+                  fallback.write_text("\n".join(fb_lines) + "\n", encoding="utf-8")
+
+          for gofile in root.rglob("*.go"):
+              if gofile.parent == cpu_dir:
+                  continue
+              text = gofile.read_text(encoding="utf-8")
+              lines = text.splitlines()
+              changed = False
+              new_lines = []
+              has_cgo_import = 'import "C"' in text
+              has_go_build = any(l.strip().startswith("//go:build ") for l in lines)
+
+              for line in lines:
+                  stripped = line.strip()
+                  if stripped.startswith("//go:build "):
+                      expr = stripped[len("//go:build "):].strip()
+                      if "darwin" in expr and "!cgo" in expr:
+                          expr = expr.replace("!cgo", "(!cgo || ios)")
+                          line = f"//go:build {expr}"
+                          changed = True
+                      elif ("darwin" in expr and "cgo" in expr) or has_cgo_import:
+                          if "!ios" not in expr:
+                              line = f"//go:build ({expr}) && !ios"
+                              changed = True
+                  elif stripped.startswith("// +build "):
+                      if has_go_build and ("darwin" in stripped or has_cgo_import):
+                          changed = True
+                          continue
+                      elif not has_go_build:
+                          if "darwin,!cgo" in stripped:
+                              line = stripped.replace("darwin,!cgo", "darwin,!cgo darwin,ios")
+                              changed = True
+                          elif "darwin,cgo" in stripped and "!ios" not in stripped:
+                              line = stripped.replace("darwin,cgo", "darwin,cgo,!ios")
+                              changed = True
+                  new_lines.append(line)
+
+              if has_cgo_import and not any(l.strip().startswith("//go:build ") for l in new_lines):
+                  new_lines.insert(0, "//go:build !ios")
+                  new_lines.insert(1, "")
+                  changed = True
+
+              if changed:
+                  gofile.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+          PY
+
+          go mod edit -replace github.com/shirou/gopsutil/v3=./third_party/gopsutil
+          go get golang.org/x/mobile/bind@latest
+          go mod tidy
+
+          rm -rf ../Frameworks/Librclone.xcframework
+          mkdir -p ../Frameworks
+          gomobile bind \
+            -target=ios/arm64,iossimulator/arm64 \
+            -iosversion=16.0 \
+            -o ../Frameworks/Librclone.xcframework \
+            -ldflags="-s -w" \
+            .
+
+      - name: Build Release IPA
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild \
+            -project CryptPlayer.xcodeproj \
+            -scheme CryptPlayer \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/CryptPlayer.app"
+          rm -rf build/Payload build/CryptPlayer-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry CryptPlayer-unsigned.ipa Payload
+          ls -lh CryptPlayer-unsigned.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios-ipa
+          path: build/CryptPlayer-unsigned.ipa
+          retention-days: 7
+
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: true
+          cache-dependency-path: go-rclone-bridge/go.mod
+
+      - name: Configure Android SDK & NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          NDK_DIR="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+            NDK_DIR="$SDK_ROOT/ndk/26.3.11579264"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install gomobile and build librclone.aar
+        working-directory: go-rclone-bridge
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          go get golang.org/x/mobile/bind@latest
+          go mod tidy
+          mkdir -p ../android/app/libs
+          gomobile bind \
+            -target=android/arm64 \
+            -androidapi=26 \
+            -o ../android/app/libs/librclone.aar \
+            -ldflags="-s -w" \
+            .
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build Android Release APK
+        working-directory: android
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk CryptPlayer-android.apk
+          ls -lh CryptPlayer-android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk
+          path: android/CryptPlayer-android.apk
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-ios, build-android]
+    steps:
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: release-ios-ipa
+          path: dist
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk
+          path: dist
+
+      - name: Generate SHA-256 Checksums
+        working-directory: dist
+        run: |
+          sha256sum CryptPlayer-unsigned.ipa CryptPlayer-android.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: CryptPlayer ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/CryptPlayer-unsigned.ipa
+            dist/CryptPlayer-android.apk
+            dist/SHA256SUMS.txt
