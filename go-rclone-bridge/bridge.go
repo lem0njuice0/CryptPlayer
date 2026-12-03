@@ -82,9 +82,11 @@ func Initialize() {
 	initialized = true
 }
 
-// Finalize stops any running local streaming server, wipes the in-memory
+// finalizeEngine stops any running local streaming server, wipes the in-memory
 // configuration, and shuts down the embedded rclone engine.
-func Finalize() {
+// Kept unexported so gomobile does not emit a Java static `finalize()` method
+// colliding with `java.lang.Object.finalize()`.
+func finalizeEngine() {
 	StopLocalServer()
 
 	initMu.Lock()
@@ -204,7 +206,7 @@ func (e *Engine) BootEngine() {
 
 // ShutdownEngine finalizes the embedded rclone engine and stops the local server.
 func (e *Engine) ShutdownEngine() {
-	Finalize()
+	finalizeEngine()
 }
 
 // LoadConfig loads the provided rclone.conf text into memory.
