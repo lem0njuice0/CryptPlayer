@@ -103,8 +103,8 @@ jobs:
           PY
 
           go mod edit -replace github.com/shirou/gopsutil/v3=./third_party/gopsutil
-          go mod tidy
           go get golang.org/x/mobile/bind@latest
+          go mod tidy
 
       - name: Pre-verify gopsutil and bridge compile for iOS SDK
         working-directory: go-rclone-bridge
