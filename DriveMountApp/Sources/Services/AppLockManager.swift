@@ -10,6 +10,9 @@ final class AppLockManager: ObservableObject {
     @Published var authErrorMessage: String?
 
     private let prefs: SecurityPreferences
+    /// Prevents infinite Face ID re-prompt loops when the user cancels auth
+    /// (canceling LAContext transitions scenePhase .inactive -> .active).
+    private var suppressAutoPromptUntilBackground: Bool = false
 
     init(prefs: SecurityPreferences? = nil) {
         let resolved = prefs ?? .shared
@@ -21,8 +24,8 @@ final class AppLockManager: ObservableObject {
         switch phase {
         case .active:
             isPrivacyShieldVisible = false
-            if isLocked && !isAuthenticating {
-                Task { await authenticate() }
+            if isLocked && !isAuthenticating && !suppressAutoPromptUntilBackground {
+                Task { await authenticate(userInitiated: false) }
             }
         case .inactive:
             // Immediately cover sensitive decrypted content before iOS captures
@@ -30,6 +33,7 @@ final class AppLockManager: ObservableObject {
             isPrivacyShieldVisible = true
         case .background:
             isPrivacyShieldVisible = true
+            suppressAutoPromptUntilBackground = false
             if prefs.appLockEnabled {
                 isLocked = true
             }
@@ -58,8 +62,11 @@ final class AppLockManager: ObservableObject {
         return true
     }
 
-    func authenticate() async {
+    func authenticate(userInitiated: Bool = true) async {
         guard isLocked, !isAuthenticating else { return }
+        if userInitiated {
+            suppressAutoPromptUntilBackground = false
+        }
         isAuthenticating = true
         authErrorMessage = nil
         defer { isAuthenticating = false }
@@ -69,6 +76,7 @@ final class AppLockManager: ObservableObject {
 
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            suppressAutoPromptUntilBackground = true
             authErrorMessage = error?.localizedDescription ?? "認証を開始できませんでした。"
             return
         }
@@ -80,10 +88,14 @@ final class AppLockManager: ObservableObject {
             )
             if success {
                 isLocked = false
+                suppressAutoPromptUntilBackground = false
                 authErrorMessage = nil
+            } else {
+                suppressAutoPromptUntilBackground = true
             }
         } catch {
-            authErrorMessage = "認証に失敗しました。もう一度お試しください。"
+            suppressAutoPromptUntilBackground = true
+            authErrorMessage = "認証に失敗しました。「ロックを解除」からもう一度お試しください。"
         }
     }
 }

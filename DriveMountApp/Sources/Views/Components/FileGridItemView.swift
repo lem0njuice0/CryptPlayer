@@ -74,7 +74,7 @@ struct FileGridItemView: View {
             }
             .padding(8)
         }
-        .task(id: cacheKey) {
+        .task(id: "\(cacheKey)|\(bridge.serverAddress)") {
             guard file.mediaKind == .image else { return }
             if let cached = ThumbnailCacheManager.shared.cachedThumbnail(for: cacheKey) {
                 self.thumbnail = cached

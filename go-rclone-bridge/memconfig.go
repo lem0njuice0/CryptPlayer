@@ -37,6 +37,9 @@ func (s *memConfigStorage) LoadFromString(content string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// Strip UTF-8 BOM if present (common in Windows-edited rclone.conf files).
+	content = strings.TrimPrefix(content, "\ufeff")
+
 	s.sectionOrder = nil
 	s.sections = make(map[string]*memSection)
 

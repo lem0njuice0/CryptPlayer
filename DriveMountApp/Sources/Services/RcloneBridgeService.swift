@@ -37,6 +37,7 @@ final class RcloneBridgeService: ObservableObject {
 
     private var serverToken: String = ""
     private var lastSyncedConfigRevision: Int64 = 0
+    private var activeEnsureServerTask: Task<Void, Never>?
 
     private struct DirectoryCacheEntry {
         let files: [RemoteFile]
@@ -147,25 +148,37 @@ final class RcloneBridgeService: ObservableObject {
 
     /// Verifies that the local loopback server is still responsive after returning
     /// from background or screen lock, and restarts it automatically if needed.
+    /// Coalesces concurrent calls so we never spawn overlapping server restarts.
     func handleSceneDidBecomeActive() async {
         guard hasConfig, let remote = selectedRemote else { return }
 
-        if await isLocalServerHealthy() {
-            syncRefreshedConfigIfNeeded()
+        if let existingTask = activeEnsureServerTask {
+            await existingTask.value
             return
         }
 
-        // Only reload from Keychain if in-memory config was somehow cleared;
-        // otherwise preserve the in-memory config (which may hold newer OAuth tokens).
-        #if canImport(Librclone)
-        let currentExport = engine?.exportConfig() ?? ""
-        if currentExport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let savedConfig = try? keychain.loadRcloneConfig(), !savedConfig.isEmpty {
-            try? await setEngineConfig(savedConfig)
-        }
-        #endif
+        let task = Task { @MainActor in
+            defer { self.activeEnsureServerTask = nil }
 
-        await startLocalServer(for: remote)
+            if await self.isLocalServerHealthy() {
+                self.syncRefreshedConfigIfNeeded()
+                return
+            }
+
+            // Only reload from Keychain if in-memory config was somehow cleared;
+            // otherwise preserve the in-memory config (which may hold newer OAuth tokens).
+            #if canImport(Librclone)
+            let currentExport = self.engine?.exportConfig() ?? ""
+            if currentExport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let savedConfig = try? self.keychain.loadRcloneConfig(), !savedConfig.isEmpty {
+                try? await self.setEngineConfig(savedConfig)
+            }
+            #endif
+
+            await self.startLocalServer(for: remote)
+        }
+        activeEnsureServerTask = task
+        await task.value
     }
 
     func restartServer() async {

@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
+    @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var lockManager: AppLockManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
 
@@ -74,6 +75,7 @@ struct SettingsView: View {
         ) {
             Button("Keychain から削除", role: .destructive) {
                 isConfigEditorFocused = false
+                audioPlayer.stop()
                 bridge.clearConfig()
                 configInputText = ""
             }

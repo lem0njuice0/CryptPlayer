@@ -18,6 +18,7 @@ private final class VideoPlaybackSession: ObservableObject {
     @Published var currentIndex: Int = 0
     @Published var autoPlayNext: Bool = true
     var lastSavedSeconds: Double = 0
+    var loadTask: Task<Void, Never>?
 }
 
 struct VideoPlayerView: View {
@@ -215,9 +216,11 @@ struct VideoPlayerView: View {
         session.lastSavedSeconds = 0
 
         let playbackSession = session
-        Task {
+        playbackSession.loadTask?.cancel()
+        playbackSession.loadTask = Task {
             do {
                 let url = try await bridge.ensureStreamURL(for: targetFile)
+                if Task.isCancelled { return }
                 configureAudioSessionForVideo()
 
                 let asset = AVURLAsset(url: url)
@@ -231,8 +234,11 @@ struct VideoPlayerView: View {
                    saved.position >= 3.0 {
                     let resumeCM = CMTime(seconds: saved.position, preferredTimescale: 600)
                     await avPlayer.seek(to: resumeCM, toleranceBefore: .zero, toleranceAfter: .zero)
+                    if Task.isCancelled { return }
                     playbackSession.lastSavedSeconds = saved.position
                 }
+
+                if Task.isCancelled { return }
 
                 let interval = CMTime(seconds: 2.0, preferredTimescale: 600)
                 let observer = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
@@ -309,6 +315,8 @@ struct VideoPlayerView: View {
     }
 
     private func cleanupPlayer() {
+        session.loadTask?.cancel()
+        session.loadTask = nil
         if let observer = timeObserver, let player {
             player.removeTimeObserver(observer)
         }

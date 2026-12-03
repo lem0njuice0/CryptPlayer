@@ -177,7 +177,6 @@ struct FileBrowserView: View {
                                     Button {
                                         Task {
                                             await bridge.selectRemote(remote)
-                                            await loadDirectory(forceRefresh: true)
                                         }
                                     } label: {
                                         HStack {

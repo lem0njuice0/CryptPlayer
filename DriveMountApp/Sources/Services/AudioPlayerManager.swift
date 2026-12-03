@@ -74,6 +74,8 @@ final class AudioPlayerManager: ObservableObject {
     private var routeChangeObserver: NSObjectProtocol?
     private var prefsCancellable: AnyCancellable?
     private var sleepTimerTask: Task<Void, Never>?
+    private var loadTask: Task<Void, Never>?
+    private var activeStreamURL: URL?
     private var lastSavedProgressTime: Double = 0
     private var activeRemoteName: String = ""
     private weak var bridge: RcloneBridgeService?
@@ -92,6 +94,7 @@ final class AudioPlayerManager: ObservableObject {
 
     deinit {
         sleepTimerTask?.cancel()
+        loadTask?.cancel()
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
@@ -122,8 +125,13 @@ final class AudioPlayerManager: ObservableObject {
             self.currentIndex = baseQueue.firstIndex(of: track) ?? 0
         }
 
-        Task {
-            await loadAndPlayCurrentTrack()
+        scheduleTrackLoad()
+    }
+
+    private func scheduleTrackLoad(resumeOverride: Double? = nil) {
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            await self?.loadAndPlayCurrentTrack(resumeOverride: resumeOverride)
         }
     }
 
@@ -133,11 +141,23 @@ final class AudioPlayerManager: ObservableObject {
             player.pause()
             isPlaying = false
             persistCurrentProgress()
-        } else {
-            configureAudioSession()
-            player.playImmediately(atRate: playbackRate)
-            isPlaying = true
+            updateNowPlayingInfo()
+            return
         }
+
+        // If the loopback server restarted while paused (new ephemeral port/token),
+        // seamlessly reload the current track at the exact paused timestamp.
+        if let track = currentTrack, let bridge {
+            let latestURL = bridge.streamURL(for: track)
+            if latestURL == nil || latestURL != activeStreamURL {
+                scheduleTrackLoad(resumeOverride: currentTime)
+                return
+            }
+        }
+
+        configureAudioSession()
+        player.playImmediately(atRate: playbackRate)
+        isPlaying = true
         updateNowPlayingInfo()
     }
 
@@ -228,10 +248,10 @@ final class AudioPlayerManager: ObservableObject {
 
         if currentIndex + 1 < queue.count {
             currentIndex += 1
-            Task { await loadAndPlayCurrentTrack() }
+            scheduleTrackLoad()
         } else if repeatMode == .all {
             currentIndex = 0
-            Task { await loadAndPlayCurrentTrack() }
+            scheduleTrackLoad()
         } else {
             stop()
         }
@@ -246,10 +266,10 @@ final class AudioPlayerManager: ObservableObject {
         persistCurrentProgress()
         if currentIndex > 0 {
             currentIndex -= 1
-            Task { await loadAndPlayCurrentTrack() }
+            scheduleTrackLoad()
         } else if repeatMode == .all {
             currentIndex = queue.count - 1
-            Task { await loadAndPlayCurrentTrack() }
+            scheduleTrackLoad()
         } else {
             seek(to: 0)
         }
@@ -270,12 +290,15 @@ final class AudioPlayerManager: ObservableObject {
 
     func stop() {
         persistCurrentProgress()
+        loadTask?.cancel()
+        loadTask = nil
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerOption = .off
         sleepTimerRemainingSeconds = nil
 
         cleanupPlayer()
+        activeStreamURL = nil
         currentTrack = nil
         queue = []
         originalQueue = []
@@ -290,7 +313,7 @@ final class AudioPlayerManager: ObservableObject {
 
     // MARK: - Private
 
-    private func loadAndPlayCurrentTrack() async {
+    private func loadAndPlayCurrentTrack(resumeOverride: Double? = nil) async {
         guard queue.indices.contains(currentIndex), let bridge else { return }
         let track = queue[currentIndex]
         errorMessage = nil
@@ -298,6 +321,7 @@ final class AudioPlayerManager: ObservableObject {
 
         do {
             let url = try await bridge.ensureStreamURL(for: track)
+            if Task.isCancelled { return }
             configureAudioSession()
             cleanupPlayer()
 
@@ -308,19 +332,33 @@ final class AudioPlayerManager: ObservableObject {
             let newPlayer = AVPlayer(playerItem: item)
             newPlayer.automaticallyWaitsToMinimizeStalling = true
 
+            self.activeStreamURL = url
             self.player = newPlayer
             self.currentTrack = track
             self.currentTime = 0
             self.duration = 0
 
-            // Resume from encrypted saved position if available.
-            if !activeRemoteName.isEmpty,
-               let saved = SecureStateStore.shared.playbackProgress(remoteName: activeRemoteName, path: track.path),
-               saved.position >= 3.0 {
-                let resumeTime = CMTime(seconds: saved.position, preferredTimescale: 600)
+            // Resume from explicit paused position (after server restart) or encrypted saved position.
+            let targetResume: Double?
+            if let override = resumeOverride, override > 0.5 {
+                targetResume = override
+            } else if !activeRemoteName.isEmpty,
+                      let saved = SecureStateStore.shared.playbackProgress(remoteName: activeRemoteName, path: track.path),
+                      saved.position >= 3.0 {
+                targetResume = saved.position
+            } else {
+                targetResume = nil
+            }
+
+            if let targetResume {
+                let resumeTime = CMTime(seconds: targetResume, preferredTimescale: 600)
                 await newPlayer.seek(to: resumeTime, toleranceBefore: .zero, toleranceAfter: .zero)
-                self.currentTime = saved.position
-                self.lastSavedProgressTime = saved.position
+                if Task.isCancelled {
+                    cleanupPlayer()
+                    return
+                }
+                self.currentTime = targetResume
+                self.lastSavedProgressTime = targetResume
             }
 
             // Update UI at 1 Hz to reduce main-thread wakeups; do NOT hammer

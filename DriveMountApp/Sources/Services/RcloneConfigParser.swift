@@ -4,11 +4,12 @@ enum RcloneConfigParser {
     /// Parses an rclone.conf INI string and returns detected remotes.
     /// `crypt` remotes are sorted first so they are automatically prioritized.
     static func parseRemotes(from content: String) -> [RcloneRemote] {
+        let cleanedContent = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
         var sections: [(name: String, values: [String: String])] = []
         var currentName: String?
         var currentValues: [String: String] = [:]
 
-        let lines = content.components(separatedBy: .newlines)
+        let lines = cleanedContent.components(separatedBy: .newlines)
         for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") {
