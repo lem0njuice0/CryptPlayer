@@ -35,6 +35,33 @@ jobs:
           go mod tidy
           go get golang.org/x/mobile/bind@latest
 
+      - name: Patch gopsutil/v3 for iOS (disable macOS libproc.h cgo on ios)
+        working-directory: go-rclone-bridge
+        run: |
+          GOPSUTIL_DIR="$(go list -m -f '{{.Dir}}' github.com/shirou/gopsutil/v3)"
+          rm -rf third_party/gopsutil
+          mkdir -p third_party
+          cp -R "$GOPSUTIL_DIR" third_party/gopsutil
+          chmod -R u+w third_party/gopsutil
+          python3 - <<'PY'
+          import pathlib
+
+          root = pathlib.Path("third_party/gopsutil")
+          patched = []
+          for path in root.rglob("*.go"):
+              text = path.read_text(encoding="utf-8")
+              orig = text
+              text = text.replace("//go:build darwin && cgo", "//go:build darwin && cgo && !ios")
+              text = text.replace("//go:build darwin && !cgo", "//go:build darwin && (!cgo || ios)")
+              text = text.replace("// +build darwin,cgo", "// +build darwin,cgo,!ios")
+              text = text.replace("// +build darwin,!cgo", "// +build darwin,!cgo darwin,ios")
+              if text != orig:
+                  path.write_text(text, encoding="utf-8")
+                  patched.append(str(path))
+          print("Patched files:", patched)
+          PY
+          go mod edit -replace github.com/shirou/gopsutil/v3=./third_party/gopsutil
+
       - name: Build Librclone.xcframework (ios + iossimulator)
         working-directory: go-rclone-bridge
         run: |
