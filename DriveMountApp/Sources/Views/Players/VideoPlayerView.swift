@@ -217,6 +217,7 @@ struct VideoPlayerView: View {
                 let asset = AVURLAsset(url: url)
                 let playerItem = AVPlayerItem(asset: asset)
                 playerItem.audioTimePitchAlgorithm = .timeDomain
+                playerItem.preferredForwardBufferDuration = 15.0
                 let avPlayer = AVPlayer(playerItem: playerItem)
                 avPlayer.automaticallyWaitsToMinimizeStalling = true
 

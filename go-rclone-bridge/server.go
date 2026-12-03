@@ -24,11 +24,12 @@ import (
 )
 
 const (
-	// 512 KiB blocks coalesce AVPlayer's small range probes (e.g. bytes=0-1,
-	// moov header/footer reads, short seeks) into far fewer Drive API requests.
-	streamChunkSize       = 512 * 1024
-	maxChunkCacheBytes    = 12 * 1024 * 1024 // 12 MiB cap for iOS memory hygiene
-	maxCachedRangeRequest = 2 * 1024 * 1024  // Use chunk cache for ranges <= 2 MiB
+	// 2 MiB blocks match AVPlayer's typical streaming range sizes so each
+	// playback range completes in a single upstream Drive request (no serial RTT
+	// splitting), while background prefetching keeps the next block ready at 0ms.
+	streamChunkSize       = 2 * 1024 * 1024
+	maxChunkCacheBytes    = 24 * 1024 * 1024 // 24 MiB cap (12 chunks)
+	maxCachedRangeRequest = 4 * 1024 * 1024  // Use chunk cache + prefetch for ranges <= 4 MiB
 	copyBufferSize        = 64 * 1024
 )
 
@@ -80,6 +81,16 @@ func newLRUChunkCache(maxBytes int64) *lruChunkCache {
 		items:    make(map[chunkKey]*list.Element),
 		inflight: make(map[chunkKey]*inflightChunk),
 	}
+}
+
+func (c *lruChunkCache) hasOrInflight(key chunkKey) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.items[key]; ok {
+		return true
+	}
+	_, ok := c.inflight[key]
+	return ok
 }
 
 func (c *lruChunkCache) getOrFetch(
@@ -171,6 +182,9 @@ type localStreamServer struct {
 	listener   net.Listener
 	httpServer *http.Server
 
+	rootCtx    context.Context
+	rootCancel context.CancelFunc
+
 	objMu      sync.RWMutex
 	objCache   map[string]cachedObject
 	chunkCache *lruChunkCache
@@ -233,11 +247,15 @@ func StartLocalServer(remoteName string, addr string) error {
 		return fmt.Errorf("failed to listen on %s: %w", normalizedAddr, err)
 	}
 
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+
 	srv := &localStreamServer{
 		remoteName: remoteName,
 		authToken:  token,
 		rcloneFs:   rcloneFs,
 		listener:   ln,
+		rootCtx:    rootCtx,
+		rootCancel: rootCancel,
 		objCache:   make(map[string]cachedObject),
 		chunkCache: newLRUChunkCache(maxChunkCacheBytes),
 	}
@@ -276,6 +294,10 @@ func StopLocalServer() {
 
 	if srv == nil {
 		return
+	}
+
+	if srv.rootCancel != nil {
+		srv.rootCancel()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -546,6 +568,7 @@ func (s *localStreamServer) serveCachedRange(
 ) {
 	firstChunk := start / streamChunkSize
 	lastChunk := end / streamChunkSize
+	totalChunks := (size + streamChunkSize - 1) / streamChunkSize
 
 	// Pre-fetch the first chunk before writing headers so upstream errors can still
 	// return a proper HTTP 502 status instead of a truncated 206 response.
@@ -555,7 +578,16 @@ func (s *localStreamServer) serveCachedRange(
 		return
 	}
 
+	// Trigger background prefetch of the next chunk(s) during actual playback
+	// (skip tiny 2-byte AVPlayer probe requests like bytes=0-1).
 	contentLen := end - start + 1
+	if contentLen > 64*1024 && lastChunk+1 < totalChunks {
+		s.prefetchChunkAsync(obj, relPath, modUnix, size, lastChunk+1)
+		if lastChunk+2 < totalChunks {
+			s.prefetchChunkAsync(obj, relPath, modUnix, size, lastChunk+2)
+		}
+	}
+
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
 	w.WriteHeader(http.StatusPartialContent)
@@ -587,6 +619,29 @@ func (s *localStreamServer) serveCachedRange(
 			return
 		}
 	}
+}
+
+func (s *localStreamServer) prefetchChunkAsync(
+	obj fs.Object,
+	relPath string,
+	modUnix int64,
+	size int64,
+	chunkIdx int64,
+) {
+	key := chunkKey{
+		relPath:    relPath,
+		modUnix:    modUnix,
+		size:       size,
+		chunkIndex: chunkIdx,
+	}
+	if s.chunkCache.hasOrInflight(key) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(s.rootCtx, 30*time.Second)
+		defer cancel()
+		_, _ = s.fetchChunk(ctx, obj, relPath, modUnix, size, chunkIdx)
+	}()
 }
 
 func (s *localStreamServer) fetchChunk(

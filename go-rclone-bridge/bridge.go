@@ -48,9 +48,10 @@ import (
 )
 
 const (
-	// Cap Go heap usage for iOS Jetsam safety and lower background footprint.
-	iosMemoryLimitBytes = 96 << 20 // 96 MiB
-	iosGCPercent        = 50
+	// Cap Go heap usage for iOS Jetsam safety while leaving headroom for
+	// smooth video streaming prefetch buffers without frequent GC pauses.
+	iosMemoryLimitBytes = 128 << 20 // 128 MiB
+	iosGCPercent        = 100
 )
 
 var (

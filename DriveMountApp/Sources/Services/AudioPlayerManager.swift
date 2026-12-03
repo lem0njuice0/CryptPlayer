@@ -304,6 +304,7 @@ final class AudioPlayerManager: ObservableObject {
             let asset = AVURLAsset(url: url)
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain
+            item.preferredForwardBufferDuration = 10.0
             let newPlayer = AVPlayer(playerItem: item)
             newPlayer.automaticallyWaitsToMinimizeStalling = true
 
