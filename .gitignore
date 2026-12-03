@@ -1,0 +1,15 @@
+# Xcode / Swift
+build/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+.DS_Store
+
+# Generated XCFramework (built in CI)
+Frameworks/Librclone.xcframework/
+
+# Go
+go-rclone-bridge/*.xcframework/

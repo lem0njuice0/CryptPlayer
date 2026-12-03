@@ -1,0 +1,115 @@
+name: Build DriveMountApp iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-librclone:
+    name: Build Librclone.xcframework
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+          cache-dependency-path: go-rclone-bridge/go.mod
+
+      - name: Install gomobile and gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/gomobile" init
+
+      - name: Prepare Go module dependencies
+        working-directory: go-rclone-bridge
+        run: |
+          go get golang.org/x/mobile/bind
+          go mod tidy
+
+      - name: Build Librclone.xcframework (ios + iossimulator)
+        working-directory: go-rclone-bridge
+        run: |
+          mkdir -p ../Frameworks
+          gomobile bind \
+            -target=ios,iossimulator \
+            -iosversion=16.0 \
+            -o ../Frameworks/Librclone.xcframework \
+            -ldflags="-s -w" \
+            .
+
+      - name: Verify XCFramework structure
+        run: |
+          ls -la Frameworks/Librclone.xcframework
+          find Frameworks/Librclone.xcframework -maxdepth 3
+
+      - name: Upload Librclone.xcframework artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Librclone-xcframework
+          path: Frameworks/Librclone.xcframework
+          retention-days: 14
+
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    needs: build-librclone
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Librclone.xcframework
+        uses: actions/download-artifact@v4
+        with:
+          name: Librclone-xcframework
+          path: Frameworks/Librclone.xcframework
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Release .app (unsigned, arm64)
+        run: |
+          xcodebuild \
+            -project DriveMountApp.xcodeproj \
+            -scheme DriveMountApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DriveMountApp.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: DriveMountApp.app not found at $APP_PATH"
+            exit 1
+          fi
+          rm -rf build/Payload build/DriveMountApp-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry DriveMountApp-unsigned.ipa Payload
+          ls -lh DriveMountApp-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveMountApp-unsigned-ipa
+          path: build/DriveMountApp-unsigned.ipa
+          retention-days: 30
