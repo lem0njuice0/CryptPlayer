@@ -9,6 +9,7 @@ final class SecurityPreferences: ObservableObject {
         static let appLockEnabled = "security.appLockEnabled"
         static let hideLockScreenMetadata = "security.hideLockScreenMetadata"
         static let autoStopServerInBackground = "security.autoStopServerInBackground"
+        static let allowFileMutations = "security.allowFileMutations"
     }
 
     private let defaults = UserDefaults.standard
@@ -29,9 +30,16 @@ final class SecurityPreferences: ObservableObject {
         didSet { defaults.set(autoStopServerInBackground, forKey: Keys.autoStopServerInBackground) }
     }
 
+    /// Advanced setting (OFF by default) to protect encrypted backup files from
+    /// accidental uploads, edits, renames, moves, or deletions.
+    @Published var allowFileMutations: Bool {
+        didSet { defaults.set(allowFileMutations, forKey: Keys.allowFileMutations) }
+    }
+
     private init() {
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.hideLockScreenMetadata = defaults.object(forKey: Keys.hideLockScreenMetadata) as? Bool ?? true
         self.autoStopServerInBackground = defaults.object(forKey: Keys.autoStopServerInBackground) as? Bool ?? true
+        self.allowFileMutations = defaults.object(forKey: Keys.allowFileMutations) as? Bool ?? false
     }
 }

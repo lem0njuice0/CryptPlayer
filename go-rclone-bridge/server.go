@@ -96,7 +96,7 @@ func (c *lruChunkCache) hasOrInflight(key chunkKey) bool {
 func (c *lruChunkCache) getOrFetch(
 	ctx context.Context,
 	key chunkKey,
-	fetch func(context.Context) ([]byte, error),
+	fetch func() ([]byte, error),
 ) ([]byte, error) {
 	c.mu.Lock()
 	if elem, ok := c.items[key]; ok {
@@ -119,7 +119,9 @@ func (c *lruChunkCache) getOrFetch(
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	data, err := fetch(ctx)
+	// Run upstream fetch on an independent context so one client's seek cancel
+	// cannot abort an inflight fetch shared with another waiting request.
+	data, err := fetch()
 
 	c.mu.Lock()
 	call.data = data
@@ -132,7 +134,12 @@ func (c *lruChunkCache) getOrFetch(
 	}
 	c.mu.Unlock()
 
-	return data, err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+		return data, err
+	}
 }
 
 func (c *lruChunkCache) putLocked(key chunkKey, data []byte) {
@@ -156,7 +163,8 @@ func (c *lruChunkCache) putLocked(key chunkKey, data []byte) {
 		entry := c.ll.Remove(back).(*chunkEntry)
 		delete(c.items, entry.key)
 		c.curBytes -= int64(len(entry.data))
-		clear(entry.data)
+		// Drop reference safely without mutating backing array in-place while
+		// concurrent HTTP handlers may still be writing from this slice.
 		entry.data = nil
 	}
 }
@@ -167,7 +175,6 @@ func (c *lruChunkCache) purge() {
 
 	for elem := c.ll.Front(); elem != nil; elem = elem.Next() {
 		entry := elem.Value.(*chunkEntry)
-		clear(entry.data)
 		entry.data = nil
 	}
 	c.ll.Init()
@@ -185,9 +192,10 @@ type localStreamServer struct {
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
 
-	objMu      sync.RWMutex
-	objCache   map[string]cachedObject
-	chunkCache *lruChunkCache
+	objMu       sync.RWMutex
+	objCache    map[string]cachedObject
+	chunkCache  *lruChunkCache
+	prefetchSem chan struct{}
 }
 
 var (
@@ -250,14 +258,15 @@ func StartLocalServer(remoteName string, addr string) error {
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 
 	srv := &localStreamServer{
-		remoteName: remoteName,
-		authToken:  token,
-		rcloneFs:   rcloneFs,
-		listener:   ln,
-		rootCtx:    rootCtx,
-		rootCancel: rootCancel,
-		objCache:   make(map[string]cachedObject),
-		chunkCache: newLRUChunkCache(maxChunkCacheBytes),
+		remoteName:  remoteName,
+		authToken:   token,
+		rcloneFs:    rcloneFs,
+		listener:    ln,
+		rootCtx:     rootCtx,
+		rootCancel:  rootCancel,
+		objCache:    make(map[string]cachedObject),
+		chunkCache:  newLRUChunkCache(maxChunkCacheBytes),
+		prefetchSem: make(chan struct{}, 2),
 	}
 
 	mux := http.NewServeMux()
@@ -637,7 +646,14 @@ func (s *localStreamServer) prefetchChunkAsync(
 	if s.chunkCache.hasOrInflight(key) {
 		return
 	}
+	// Limit concurrent background prefetches to 2 so rapid seeking never floods upstream.
+	select {
+	case s.prefetchSem <- struct{}{}:
+	default:
+		return
+	}
 	go func() {
+		defer func() { <-s.prefetchSem }()
 		ctx, cancel := context.WithTimeout(s.rootCtx, 30*time.Second)
 		defer cancel()
 		_, _ = s.fetchChunk(ctx, obj, relPath, modUnix, size, chunkIdx)
@@ -659,7 +675,10 @@ func (s *localStreamServer) fetchChunk(
 		chunkIndex: chunkIdx,
 	}
 
-	return s.chunkCache.getOrFetch(ctx, key, func(fetchCtx context.Context) ([]byte, error) {
+	return s.chunkCache.getOrFetch(ctx, key, func() ([]byte, error) {
+		fetchCtx, cancel := context.WithTimeout(s.rootCtx, 30*time.Second)
+		defer cancel()
+
 		chunkStart := chunkIdx * streamChunkSize
 		chunkEnd := chunkStart + streamChunkSize - 1
 		if chunkEnd >= size {

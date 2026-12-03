@@ -86,6 +86,7 @@ struct FavoritesView: View {
             )
             .environmentObject(bridge)
             .environmentObject(stateStore)
+            .environmentObject(securityPrefs)
         }
         .alert("エラー", isPresented: Binding(
             get: { errorMessage != nil },

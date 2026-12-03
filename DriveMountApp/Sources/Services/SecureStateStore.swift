@@ -169,6 +169,73 @@ final class SecureStateStore: ObservableObject {
         }
     }
 
+    /// Keeps encrypted favorites and resume positions in sync after a delete.
+    func handleItemDeleted(remoteName: String, path: String, isDir: Bool) {
+        let prefix = isDir ? "\(path)/" : ""
+        favorites.removeAll { entry in
+            guard entry.remoteName == remoteName else { return false }
+            return entry.path == path || (isDir && entry.path.hasPrefix(prefix))
+        }
+
+        let exactKey = progressKey(remoteName: remoteName, path: path)
+        let dirKeyPrefix = isDir ? "\(remoteName)|\(path)/" : ""
+        playbackPositions = playbackPositions.filter { key, _ in
+            key != exactKey && !(isDir && key.hasPrefix(dirKeyPrefix))
+        }
+        saveImmediately()
+    }
+
+    /// Keeps encrypted favorites and resume positions in sync after a rename or move.
+    func handleItemMoved(remoteName: String, oldPath: String, newPath: String, isDir: Bool) {
+        let oldPrefix = "\(oldPath)/"
+        favorites = favorites.map { entry in
+            guard entry.remoteName == remoteName else { return entry }
+            if entry.path == oldPath {
+                let newName = (newPath as NSString).lastPathComponent
+                return FavoriteEntry(
+                    remoteName: entry.remoteName,
+                    path: newPath,
+                    name: newName,
+                    isDir: entry.isDir,
+                    size: entry.size,
+                    mimeType: entry.mimeType,
+                    modTime: entry.modTime,
+                    addedAt: entry.addedAt
+                )
+            } else if isDir && entry.path.hasPrefix(oldPrefix) {
+                let suffix = String(entry.path.dropFirst(oldPrefix.count))
+                let updatedPath = "\(newPath)/\(suffix)"
+                return FavoriteEntry(
+                    remoteName: entry.remoteName,
+                    path: updatedPath,
+                    name: entry.name,
+                    isDir: entry.isDir,
+                    size: entry.size,
+                    mimeType: entry.mimeType,
+                    modTime: entry.modTime,
+                    addedAt: entry.addedAt
+                )
+            }
+            return entry
+        }
+
+        var updatedPositions: [String: PlaybackProgress] = [:]
+        let exactOldKey = progressKey(remoteName: remoteName, path: oldPath)
+        let oldDirKeyPrefix = "\(remoteName)|\(oldPath)/"
+        for (key, value) in playbackPositions {
+            if key == exactOldKey {
+                updatedPositions[progressKey(remoteName: remoteName, path: newPath)] = value
+            } else if isDir && key.hasPrefix(oldDirKeyPrefix) {
+                let suffix = String(key.dropFirst(oldDirKeyPrefix.count))
+                updatedPositions[progressKey(remoteName: remoteName, path: "\(newPath)/\(suffix)")] = value
+            } else {
+                updatedPositions[key] = value
+            }
+        }
+        playbackPositions = updatedPositions
+        saveImmediately()
+    }
+
     // MARK: - Sorting Helper
 
     func sortFiles(_ files: [RemoteFile]) -> [RemoteFile] {

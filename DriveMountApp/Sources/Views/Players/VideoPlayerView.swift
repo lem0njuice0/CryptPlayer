@@ -13,27 +13,32 @@ struct VideoPlaybackItem: Identifiable {
     }
 }
 
+@MainActor
+private final class VideoPlaybackSession: ObservableObject {
+    @Published var currentIndex: Int = 0
+    @Published var autoPlayNext: Bool = true
+    var lastSavedSeconds: Double = 0
+}
+
 struct VideoPlayerView: View {
     let item: VideoPlaybackItem
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @Environment(\.dismiss) private var dismiss
 
+    @StateObject private var session = VideoPlaybackSession()
     @State private var player: AVPlayer?
-    @State private var currentIndex: Int = 0
     @State private var playbackRate: Float = 1.0
-    @State private var autoPlayNext: Bool = true
     @State private var isLoadingTrack: Bool = false
     @State private var errorMessage: String?
 
     @State private var timeObserver: Any?
     @State private var endObserver: NSObjectProtocol?
-    @State private var lastSavedSeconds: Double = 0
 
     private static let availableRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     private var currentFile: RemoteFile? {
-        item.playlist.indices.contains(currentIndex) ? item.playlist[currentIndex] : nil
+        item.playlist.indices.contains(session.currentIndex) ? item.playlist[session.currentIndex] : nil
     }
 
     var body: some View {
@@ -76,7 +81,7 @@ struct VideoPlayerView: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         if item.playlist.count > 1 {
-                            Text("\(currentIndex + 1) / \(item.playlist.count)")
+                            Text("\(session.currentIndex + 1) / \(item.playlist.count)")
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.75))
                         }
@@ -91,26 +96,26 @@ struct VideoPlayerView: View {
                 HStack(spacing: 8) {
                     if item.playlist.count > 1 {
                         Button {
-                            playVideo(at: currentIndex - 1)
+                            playVideo(at: session.currentIndex - 1)
                         } label: {
                             Image(systemName: "backward.end.fill")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 32, height: 32)
                         }
-                        .disabled(currentIndex <= 0)
-                        .opacity(currentIndex <= 0 ? 0.35 : 1)
+                        .disabled(session.currentIndex <= 0)
+                        .opacity(session.currentIndex <= 0 ? 0.35 : 1)
 
                         Button {
-                            playVideo(at: currentIndex + 1)
+                            playVideo(at: session.currentIndex + 1)
                         } label: {
                             Image(systemName: "forward.end.fill")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 32, height: 32)
                         }
-                        .disabled(currentIndex + 1 >= item.playlist.count)
-                        .opacity(currentIndex + 1 >= item.playlist.count ? 0.35 : 1)
+                        .disabled(session.currentIndex + 1 >= item.playlist.count)
+                        .opacity(session.currentIndex + 1 >= item.playlist.count ? 0.35 : 1)
                     }
 
                     Button {
@@ -149,11 +154,11 @@ struct VideoPlayerView: View {
                         if item.playlist.count > 1 {
                             Section("連続再生") {
                                 Button {
-                                    autoPlayNext.toggle()
+                                    session.autoPlayNext.toggle()
                                 } label: {
                                     HStack {
                                         Text("次の動画を自動再生")
-                                        if autoPlayNext {
+                                        if session.autoPlayNext {
                                             Image(systemName: "checkmark")
                                         }
                                     }
@@ -188,7 +193,7 @@ struct VideoPlayerView: View {
         }
         .onAppear {
             bridge.isVideoPlaying = true
-            currentIndex = item.initialIndex
+            session.currentIndex = item.initialIndex
             playVideo(at: item.initialIndex)
         }
         .onDisappear {
@@ -203,12 +208,13 @@ struct VideoPlayerView: View {
         saveCurrentProgress()
         cleanupPlayer()
 
-        currentIndex = index
+        session.currentIndex = index
         let targetFile = item.playlist[index]
         isLoadingTrack = true
         errorMessage = nil
-        lastSavedSeconds = 0
+        session.lastSavedSeconds = 0
 
+        let playbackSession = session
         Task {
             do {
                 let url = try await bridge.ensureStreamURL(for: targetFile)
@@ -225,14 +231,14 @@ struct VideoPlayerView: View {
                    saved.position >= 3.0 {
                     let resumeCM = CMTime(seconds: saved.position, preferredTimescale: 600)
                     await avPlayer.seek(to: resumeCM, toleranceBefore: .zero, toleranceAfter: .zero)
-                    lastSavedSeconds = saved.position
+                    playbackSession.lastSavedSeconds = saved.position
                 }
 
                 let interval = CMTime(seconds: 2.0, preferredTimescale: 600)
                 let observer = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
                     let secs = time.seconds
                     Task { @MainActor in
-                        if secs.isFinite && abs(secs - lastSavedSeconds) >= 10.0 {
+                        if secs.isFinite && abs(secs - playbackSession.lastSavedSeconds) >= 10.0 {
                             if let dur = avPlayer.currentItem?.duration.seconds, dur.isFinite, dur > 5 {
                                 SecureStateStore.shared.savePlaybackProgress(
                                     remoteName: item.remoteName,
@@ -240,7 +246,7 @@ struct VideoPlayerView: View {
                                     position: secs,
                                     duration: dur
                                 )
-                                lastSavedSeconds = secs
+                                playbackSession.lastSavedSeconds = secs
                             }
                         }
                     }
@@ -253,8 +259,8 @@ struct VideoPlayerView: View {
                 ) { _ in
                     Task { @MainActor in
                         SecureStateStore.shared.clearPlaybackProgress(remoteName: item.remoteName, path: targetFile.path)
-                        if autoPlayNext && currentIndex + 1 < item.playlist.count {
-                            playVideo(at: currentIndex + 1)
+                        if playbackSession.autoPlayNext && playbackSession.currentIndex + 1 < item.playlist.count {
+                            playVideo(at: playbackSession.currentIndex + 1)
                         }
                     }
                 }

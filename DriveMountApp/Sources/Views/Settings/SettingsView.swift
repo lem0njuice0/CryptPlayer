@@ -7,20 +7,14 @@ struct SettingsView: View {
     @EnvironmentObject private var securityPrefs: SecurityPreferences
 
     @State private var configInputText: String = ""
+    @FocusState private var isConfigEditorFocused: Bool
     @State private var isShowingFileImporter: Bool = false
     @State private var isImporting: Bool = false
     @State private var alertTitle: String = ""
     @State private var alertMessage: String = ""
     @State private var isShowingAlert: Bool = false
     @State private var isShowingClearConfirmation: Bool = false
-
-    private var allowedConfigTypes: [UTType] {
-        var types: [UTType] = [.plainText, .text, .data]
-        if let confType = UTType(filenameExtension: "conf") {
-            types.insert(confType, at: 0)
-        }
-        return types
-    }
+    @State private var isShowingMutationWarning: Bool = false
 
     var body: some View {
         ZStack {
@@ -33,6 +27,7 @@ struct SettingsView: View {
                         remoteSelectorCard
                     }
                     securityCard
+                    advancedCard
                     importCard
                     if bridge.hasConfig {
                         maintenanceCard
@@ -40,11 +35,21 @@ struct SettingsView: View {
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("設定")
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完了") {
+                    isConfigEditorFocused = false
+                }
+                .fontWeight(.semibold)
+            }
+        }
         .fileImporter(
             isPresented: $isShowingFileImporter,
-            allowedContentTypes: allowedConfigTypes,
+            allowedContentTypes: [.item],
             allowsMultipleSelection: false
         ) { result in
             handleFileImport(result)
@@ -54,12 +59,21 @@ struct SettingsView: View {
         } message: {
             Text(alertMessage)
         }
+        .alert("高度な機能を有効にしますか？", isPresented: $isShowingMutationWarning) {
+            Button("有効にする", role: .destructive) {
+                securityPrefs.allowFileMutations = true
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("オンにすると、リモート上の暗号化ファイルに対してアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。")
+        }
         .confirmationDialog(
             "保存済みの rclone.conf を削除しますか？",
             isPresented: $isShowingClearConfirmation,
             titleVisibility: .visible
         ) {
             Button("Keychain から削除", role: .destructive) {
+                isConfigEditorFocused = false
                 bridge.clearConfig()
                 configInputText = ""
             }
@@ -107,6 +121,7 @@ struct SettingsView: View {
 
                 if bridge.hasConfig {
                     Button {
+                        isConfigEditorFocused = false
                         Task { await bridge.restartServer() }
                     } label: {
                         Label("ローカルサーバーを再起動", systemImage: "arrow.clockwise")
@@ -144,6 +159,7 @@ struct SettingsView: View {
 
                 ForEach(bridge.remotes) { remote in
                     Button {
+                        isConfigEditorFocused = false
                         Task { await bridge.selectRemote(remote) }
                     } label: {
                         HStack {
@@ -161,7 +177,7 @@ struct SettingsView: View {
                                             (remote.isCrypt ? Color.purple : Color.blue).opacity(0.18),
                                             in: Capsule()
                                         )
-                                        .foregroundStyle(remote.isCrypt ? .purple : .blue)
+                                        .foregroundStyle(remote.isCrypt ? Color.purple : Color.blue)
                                 }
 
                                 if let target = remote.targetRemote {
@@ -246,28 +262,69 @@ struct SettingsView: View {
         }
     }
 
+    private var advancedCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("高度な機能（バックアップ保護）", systemImage: "exclamationmark.shield.fill")
+                    .font(.headline)
+
+                Toggle(isOn: Binding(
+                    get: { securityPrefs.allowFileMutations },
+                    set: { newValue in
+                        if newValue {
+                            isShowingMutationWarning = true
+                        } else {
+                            securityPrefs.allowFileMutations = false
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ファイルの変更・編集・削除を許可")
+                            .font(.subheadline.weight(.medium))
+                        Text("通常はオフ（読み取り専用）を推奨。オンにするとアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が使えます。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
     private var importCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
-                Label("rclone.conf インポート", systemImage: "key.fill")
-                    .font(.headline)
+                HStack {
+                    Label("rclone.conf インポート", systemImage: "key.fill")
+                        .font(.headline)
+                    Spacer()
+                    if isConfigEditorFocused {
+                        Button("キーボードを閉じる") {
+                            isConfigEditorFocused = false
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
 
                 Text("設定内容は iOS Keychain に暗号化保存され、外部サーバーには一切送信されません。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 Button {
+                    isConfigEditorFocused = false
                     isShowingFileImporter = true
                 } label: {
-                    Label("ファイルから読み込む (.conf / .txt)", systemImage: "doc.badge.plus")
+                    Label("ファイルから読み込む (rclone.conf 等)", systemImage: "doc.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .disabled(isImporting)
 
                 TextEditor(text: $configInputText)
                     .font(.system(.caption, design: .monospaced))
                     .autocorrectionDisabled(true)
                     .textInputAutocapitalization(.never)
+                    .focused($isConfigEditorFocused)
                     .frame(minHeight: 150)
                     .padding(8)
                     .scrollContentBackground(.hidden)
@@ -283,7 +340,8 @@ struct SettingsView: View {
                     }
 
                 Button {
-                    Task { await savePastedConfig() }
+                    isConfigEditorFocused = false
+                    Task { await importConfigContent(configInputText, clearInputOnSuccess: true) }
                 } label: {
                     if isImporting {
                         ProgressView()
@@ -307,6 +365,7 @@ struct SettingsView: View {
                     .font(.headline)
 
                 Button {
+                    isConfigEditorFocused = false
                     TempCacheManager.shared.purgeAll()
                     ThumbnailCacheManager.shared.purgeAll()
                     bridge.invalidateDirectoryCache()
@@ -318,6 +377,7 @@ struct SettingsView: View {
                 .buttonStyle(.bordered)
 
                 Button(role: .destructive) {
+                    isConfigEditorFocused = false
                     isShowingClearConfirmation = true
                 } label: {
                     Label("rclone.conf を Keychain から削除", systemImage: "xmark.shield")
@@ -329,13 +389,15 @@ struct SettingsView: View {
         }
     }
 
-    private func savePastedConfig() async {
+    private func importConfigContent(_ content: String, clearInputOnSuccess: Bool) async {
         isImporting = true
         defer { isImporting = false }
 
         do {
-            try await bridge.importConfig(configInputText)
-            configInputText = ""
+            try await bridge.importConfig(content)
+            if clearInputOnSuccess {
+                configInputText = ""
+            }
             showAlert(
                 title: "保存完了",
                 message: "rclone.conf を Keychain に暗号化保存し、ローカル復号サーバーを起動しました。"
@@ -354,9 +416,13 @@ struct SettingsView: View {
                 if accessed { url.stopAccessingSecurityScopedResource() }
             }
             do {
-                let content = try String(contentsOf: url, encoding: .utf8)
-                configInputText = content
-                Task { await savePastedConfig() }
+                let data = try Data(contentsOf: url)
+                guard let content = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else {
+                    showAlert(title: "読み込み失敗", message: "テキスト形式（UTF-8）の rclone.conf として読み込めませんでした。")
+                    return
+                }
+                // Import directly without exposing raw secrets in the visible TextEditor.
+                Task { await importConfigContent(content, clearInputOnSuccess: false) }
             } catch {
                 showAlert(title: "読み込み失敗", message: error.localizedDescription)
             }

@@ -6,9 +6,11 @@ import SwiftUI
 struct FilePreviewView: View {
     let file: RemoteFile
     var siblingImages: [RemoteFile] = []
+    var onDidModifyFile: (() -> Void)? = nil
 
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var stateStore: SecureStateStore
+    @EnvironmentObject private var securityPrefs: SecurityPreferences
     @Environment(\.dismiss) private var dismiss
 
     @State private var isLoading = true
@@ -98,7 +100,7 @@ struct FilePreviewView: View {
                         }
                     }
 
-                    if file.mediaKind == .text && !isLoading && errorMessage == nil {
+                    if securityPrefs.allowFileMutations && file.mediaKind == .text && !isLoading && errorMessage == nil {
                         if isEditingText {
                             Button {
                                 Task { await saveEditedText() }
@@ -270,6 +272,7 @@ struct FilePreviewView: View {
             try data.write(to: tempURL, options: [.atomic, .completeFileProtection])
             try await bridge.uploadFile(from: tempURL, toRemotePath: file.path)
             isEditingText = false
+            onDidModifyFile?()
             saveNoticeMessage = "変更を暗号化してリモートに保存しました。"
         } catch {
             errorMessage = "保存に失敗しました: \(error.localizedDescription)"

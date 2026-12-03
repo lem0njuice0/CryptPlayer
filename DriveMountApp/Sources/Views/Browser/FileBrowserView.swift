@@ -118,22 +118,24 @@ struct FileBrowserView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if bridge.hasConfig {
-                    // Add / Upload menu
-                    Menu {
-                        Button {
-                            isShowingUploadPicker = true
-                        } label: {
-                            Label("ファイルをアップロード", systemImage: "arrow.up.doc")
-                        }
+                    // Add / Upload menu (only enabled when advanced file mutations are ON)
+                    if securityPrefs.allowFileMutations {
+                        Menu {
+                            Button {
+                                isShowingUploadPicker = true
+                            } label: {
+                                Label("ファイルをアップロード", systemImage: "arrow.up.doc")
+                            }
 
-                        Button {
-                            newFolderName = ""
-                            isShowingNewFolderAlert = true
+                            Button {
+                                newFolderName = ""
+                                isShowingNewFolderAlert = true
+                            } label: {
+                                Label("新規フォルダを作成", systemImage: "folder.badge.plus")
+                            }
                         } label: {
-                            Label("新規フォルダを作成", systemImage: "folder.badge.plus")
+                            Image(systemName: "plus")
                         }
-                    } label: {
-                        Image(systemName: "plus")
                     }
 
                     // View & Sort menu
@@ -283,10 +285,14 @@ struct FileBrowserView: View {
         .sheet(item: $activePreviewFile) { file in
             FilePreviewView(
                 file: file,
-                siblingImages: displayedFiles.filter { $0.mediaKind == .image }
+                siblingImages: displayedFiles.filter { $0.mediaKind == .image },
+                onDidModifyFile: {
+                    Task { await loadDirectory(forceRefresh: true) }
+                }
             )
             .environmentObject(bridge)
             .environmentObject(stateStore)
+            .environmentObject(securityPrefs)
         }
         .sheet(item: $detailTargetFile) { file in
             FileDetailSheet(file: file, remoteName: remoteName)
@@ -354,10 +360,12 @@ struct FileBrowserView: View {
                         .tint(.yellow)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            deleteTarget = file
-                        } label: {
-                            Label("削除", systemImage: "trash")
+                        if securityPrefs.allowFileMutations {
+                            Button(role: .destructive) {
+                                deleteTarget = file
+                            } label: {
+                                Label("削除", systemImage: "trash")
+                            }
                         }
                     }
                 }
@@ -491,26 +499,28 @@ struct FileBrowserView: View {
             Label(isFav ? "お気に入りから削除" : "お気に入りに追加", systemImage: isFav ? "star.slash" : "star")
         }
 
-        Button {
-            renameText = file.name
-            renameTarget = file
-        } label: {
-            Label("名前を変更", systemImage: "pencil")
-        }
+        if securityPrefs.allowFileMutations {
+            Button {
+                renameText = file.name
+                renameTarget = file
+            } label: {
+                Label("名前を変更", systemImage: "pencil")
+            }
 
-        Button {
-            moveDestinationPath = (file.path as NSString).deletingLastPathComponent
-            moveTarget = file
-        } label: {
-            Label("移動...", systemImage: "folder")
-        }
+            Button {
+                moveDestinationPath = (file.path as NSString).deletingLastPathComponent
+                moveTarget = file
+            } label: {
+                Label("移動...", systemImage: "folder")
+            }
 
-        Divider()
+            Divider()
 
-        Button(role: .destructive) {
-            deleteTarget = file
-        } label: {
-            Label("削除", systemImage: "trash")
+            Button(role: .destructive) {
+                deleteTarget = file
+            } label: {
+                Label("削除", systemImage: "trash")
+            }
         }
     }
 
@@ -600,6 +610,7 @@ struct FileBrowserView: View {
 
         do {
             try await bridge.renameOrMoveItem(file, to: newPath)
+            stateStore.handleItemMoved(remoteName: remoteName, oldPath: file.path, newPath: newPath, isDir: file.isDir)
             await loadDirectory(forceRefresh: true)
         } catch {
             errorMessage = error.localizedDescription
@@ -616,6 +627,7 @@ struct FileBrowserView: View {
 
         do {
             try await bridge.renameOrMoveItem(file, to: newPath)
+            stateStore.handleItemMoved(remoteName: remoteName, oldPath: file.path, newPath: newPath, isDir: file.isDir)
             await loadDirectory(forceRefresh: true)
         } catch {
             errorMessage = error.localizedDescription
@@ -628,6 +640,7 @@ struct FileBrowserView: View {
 
         do {
             try await bridge.deleteItem(file)
+            stateStore.handleItemDeleted(remoteName: remoteName, path: file.path, isDir: file.isDir)
             await loadDirectory(forceRefresh: true)
         } catch {
             errorMessage = error.localizedDescription
@@ -710,12 +723,14 @@ struct FileBrowserView: View {
                         }
                         .buttonStyle(.bordered)
 
-                        Button {
-                            isShowingUploadPicker = true
-                        } label: {
-                            Label("アップロード", systemImage: "arrow.up.doc")
+                        if securityPrefs.allowFileMutations {
+                            Button {
+                                isShowingUploadPicker = true
+                            } label: {
+                                Label("アップロード", systemImage: "arrow.up.doc")
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
