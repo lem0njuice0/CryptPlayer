@@ -3,8 +3,54 @@ import Combine
 import Foundation
 import MediaPlayer
 
+enum RepeatMode: String, CaseIterable {
+    case off
+    case all
+    case one
+
+    var next: RepeatMode {
+        switch self {
+        case .off: return .all
+        case .all: return .one
+        case .one: return .off
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .off: return "repeat"
+        case .all: return "repeat"
+        case .one: return "repeat.1"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .off: return "リピートオフ"
+        case .all: return "全曲リピート"
+        case .one: return "1曲リピート"
+        }
+    }
+}
+
+enum SleepTimerOption: Equatable, Hashable {
+    case off
+    case minutes(Int)
+    case endOfTrack
+
+    var label: String {
+        switch self {
+        case .off: return "オフ"
+        case .minutes(let m): return "\(m)分後"
+        case .endOfTrack: return "この曲の終了後"
+        }
+    }
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
+    static let availableRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+
     @Published private(set) var currentTrack: RemoteFile?
     @Published private(set) var queue: [RemoteFile] = []
     @Published private(set) var currentIndex: Int = 0
@@ -14,12 +60,22 @@ final class AudioPlayerManager: ObservableObject {
     @Published var isShowingFullPlayer: Bool = false
     @Published var errorMessage: String?
 
+    @Published private(set) var repeatMode: RepeatMode = .off
+    @Published private(set) var isShuffleEnabled: Bool = false
+    @Published private(set) var playbackRate: Float = 1.0
+    @Published private(set) var sleepTimerOption: SleepTimerOption = .off
+    @Published private(set) var sleepTimerRemainingSeconds: Int?
+
+    private var originalQueue: [RemoteFile] = []
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
     private var prefsCancellable: AnyCancellable?
+    private var sleepTimerTask: Task<Void, Never>?
+    private var lastSavedProgressTime: Double = 0
+    private var activeRemoteName: String = ""
     private weak var bridge: RcloneBridgeService?
 
     init() {
@@ -35,6 +91,7 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     deinit {
+        sleepTimerTask?.cancel()
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
@@ -47,15 +104,24 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func play(track: RemoteFile, in tracks: [RemoteFile], bridge: RcloneBridgeService) {
+        persistCurrentProgress()
         self.bridge = bridge
+        self.activeRemoteName = bridge.selectedRemote?.name ?? ""
+
         let audioQueue = tracks.filter { $0.mediaKind == .audio }
-        if let idx = audioQueue.firstIndex(of: track) {
-            self.queue = audioQueue
-            self.currentIndex = idx
-        } else {
-            self.queue = [track]
+        let baseQueue = audioQueue.contains(track) ? audioQueue : [track]
+        self.originalQueue = baseQueue
+
+        if isShuffleEnabled {
+            var shuffled = baseQueue.filter { $0.id != track.id }.shuffled()
+            shuffled.insert(track, at: 0)
+            self.queue = shuffled
             self.currentIndex = 0
+        } else {
+            self.queue = baseQueue
+            self.currentIndex = baseQueue.firstIndex(of: track) ?? 0
         }
+
         Task {
             await loadAndPlayCurrentTrack()
         }
@@ -66,9 +132,10 @@ final class AudioPlayerManager: ObservableObject {
         if isPlaying {
             player.pause()
             isPlaying = false
+            persistCurrentProgress()
         } else {
             configureAudioSession()
-            player.play()
+            player.playImmediately(atRate: playbackRate)
             isPlaying = true
         }
         updateNowPlayingInfo()
@@ -78,13 +145,92 @@ final class AudioPlayerManager: ObservableObject {
         guard let player, isPlaying else { return }
         player.pause()
         isPlaying = false
+        persistCurrentProgress()
         updateNowPlayingInfo()
     }
 
-    func nextTrack() {
+    func setPlaybackRate(_ rate: Float) {
+        playbackRate = rate
+        if let player, isPlaying {
+            player.rate = rate
+        }
+        updateNowPlayingInfo()
+    }
+
+    func cycleRepeatMode() {
+        repeatMode = repeatMode.next
+    }
+
+    func toggleShuffle() {
+        isShuffleEnabled.toggle()
+        guard let current = currentTrack else { return }
+
+        if isShuffleEnabled {
+            var shuffled = originalQueue.filter { $0.id != current.id }.shuffled()
+            shuffled.insert(current, at: 0)
+            self.queue = shuffled
+            self.currentIndex = 0
+        } else {
+            self.queue = originalQueue
+            self.currentIndex = originalQueue.firstIndex(of: current) ?? 0
+        }
+    }
+
+    func setSleepTimer(_ option: SleepTimerOption) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerOption = option
+        sleepTimerRemainingSeconds = nil
+
+        switch option {
+        case .off, .endOfTrack:
+            break
+        case .minutes(let mins):
+            let totalSeconds = mins * 60
+            sleepTimerRemainingSeconds = totalSeconds
+            sleepTimerTask = Task { [weak self] in
+                var remaining = totalSeconds
+                while remaining > 0 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    if Task.isCancelled { return }
+                    remaining -= 1
+                    self?.sleepTimerRemainingSeconds = remaining
+                }
+                guard !Task.isCancelled else { return }
+                self?.pause()
+                self?.sleepTimerOption = .off
+                self?.sleepTimerRemainingSeconds = nil
+            }
+        }
+    }
+
+    func skip(by seconds: Double) {
+        seek(to: currentTime + seconds)
+    }
+
+    func nextTrack(userInitiated: Bool = true) {
         guard !queue.isEmpty else { return }
+        persistCurrentProgress()
+
+        if !userInitiated && sleepTimerOption == .endOfTrack {
+            pause()
+            sleepTimerOption = .off
+            return
+        }
+
+        if !userInitiated && repeatMode == .one {
+            seek(to: 0)
+            player?.playImmediately(atRate: playbackRate)
+            isPlaying = true
+            updateNowPlayingInfo()
+            return
+        }
+
         if currentIndex + 1 < queue.count {
             currentIndex += 1
+            Task { await loadAndPlayCurrentTrack() }
+        } else if repeatMode == .all {
+            currentIndex = 0
             Task { await loadAndPlayCurrentTrack() }
         } else {
             stop()
@@ -97,8 +243,12 @@ final class AudioPlayerManager: ObservableObject {
             seek(to: 0)
             return
         }
+        persistCurrentProgress()
         if currentIndex > 0 {
             currentIndex -= 1
+            Task { await loadAndPlayCurrentTrack() }
+        } else if repeatMode == .all {
+            currentIndex = queue.count - 1
             Task { await loadAndPlayCurrentTrack() }
         } else {
             seek(to: 0)
@@ -107,7 +257,8 @@ final class AudioPlayerManager: ObservableObject {
 
     func seek(to seconds: Double) {
         guard let player else { return }
-        let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
+        let upperBound = duration > 0 ? duration : max(seconds, 0)
+        let clamped = max(0, min(seconds, upperBound))
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
@@ -118,9 +269,16 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func stop() {
+        persistCurrentProgress()
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerOption = .off
+        sleepTimerRemainingSeconds = nil
+
         cleanupPlayer()
         currentTrack = nil
         queue = []
+        originalQueue = []
         currentIndex = 0
         isPlaying = false
         currentTime = 0
@@ -136,6 +294,7 @@ final class AudioPlayerManager: ObservableObject {
         guard queue.indices.contains(currentIndex), let bridge else { return }
         let track = queue[currentIndex]
         errorMessage = nil
+        lastSavedProgressTime = 0
 
         do {
             let url = try await bridge.ensureStreamURL(for: track)
@@ -144,6 +303,7 @@ final class AudioPlayerManager: ObservableObject {
 
             let asset = AVURLAsset(url: url)
             let item = AVPlayerItem(asset: asset)
+            item.audioTimePitchAlgorithm = .timeDomain
             let newPlayer = AVPlayer(playerItem: item)
             newPlayer.automaticallyWaitsToMinimizeStalling = true
 
@@ -151,6 +311,16 @@ final class AudioPlayerManager: ObservableObject {
             self.currentTrack = track
             self.currentTime = 0
             self.duration = 0
+
+            // Resume from encrypted saved position if available.
+            if !activeRemoteName.isEmpty,
+               let saved = SecureStateStore.shared.playbackProgress(remoteName: activeRemoteName, path: track.path),
+               saved.position >= 3.0 {
+                let resumeTime = CMTime(seconds: saved.position, preferredTimescale: 600)
+                await newPlayer.seek(to: resumeTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                self.currentTime = saved.position
+                self.lastSavedProgressTime = saved.position
+            }
 
             // Update UI at 1 Hz to reduce main-thread wakeups; do NOT hammer
             // MPNowPlayingInfoCenter periodically (iOS extrapolates elapsed time).
@@ -161,6 +331,10 @@ final class AudioPlayerManager: ObservableObject {
                     let secs = time.seconds
                     if secs.isFinite {
                         self.currentTime = secs
+                        if abs(secs - self.lastSavedProgressTime) >= 10.0 {
+                            self.persistCurrentProgress()
+                            self.lastSavedProgressTime = secs
+                        }
                     }
                     if let itemDuration = self.player?.currentItem?.duration.seconds,
                        itemDuration.isFinite, itemDuration > 0,
@@ -177,17 +351,31 @@ final class AudioPlayerManager: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.nextTrack()
+                    guard let self else { return }
+                    if let finishedTrack = self.currentTrack, !self.activeRemoteName.isEmpty {
+                        SecureStateStore.shared.clearPlaybackProgress(remoteName: self.activeRemoteName, path: finishedTrack.path)
+                    }
+                    self.nextTrack(userInitiated: false)
                 }
             }
 
-            newPlayer.play()
+            newPlayer.playImmediately(atRate: playbackRate)
             self.isPlaying = true
             updateNowPlayingInfo()
         } catch {
             self.errorMessage = error.localizedDescription
             self.isPlaying = false
         }
+    }
+
+    private func persistCurrentProgress() {
+        guard let track = currentTrack, !activeRemoteName.isEmpty, duration > 5 else { return }
+        SecureStateStore.shared.savePlaybackProgress(
+            remoteName: activeRemoteName,
+            path: track.path,
+            position: currentTime,
+            duration: duration
+        )
     }
 
     private func cleanupPlayer() {
@@ -233,9 +421,9 @@ final class AudioPlayerManager: ObservableObject {
                 case .ended:
                     if let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt {
                         let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                        if options.contains(.shouldResume), self.player != nil {
+                        if options.contains(.shouldResume), let player = self.player {
                             self.configureAudioSession()
-                            self.player?.play()
+                            player.playImmediately(atRate: self.playbackRate)
                             self.isPlaying = true
                             self.updateNowPlayingInfo()
                         }
@@ -288,7 +476,7 @@ final class AudioPlayerManager: ObservableObject {
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in
-                self?.nextTrack()
+                self?.nextTrack(userInitiated: true)
             }
             return .success
         }
@@ -297,6 +485,24 @@ final class AudioPlayerManager: ObservableObject {
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 self?.previousTrack()
+            }
+            return .success
+        }
+
+        center.skipForwardCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [15]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.skip(by: 15)
+            }
+            return .success
+        }
+
+        center.skipBackwardCommand.isEnabled = true
+        center.skipBackwardCommand.preferredIntervals = [15]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.skip(by: -15)
             }
             return .success
         }
@@ -319,7 +525,7 @@ final class AudioPlayerManager: ObservableObject {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
         ]
         if duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FileBrowserView: View {
     let currentPath: String
@@ -7,107 +8,187 @@ struct FileBrowserView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
+    @EnvironmentObject private var stateStore: SecureStateStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var files: [RemoteFile] = []
     @State private var searchText: String = ""
+    @State private var isRecursiveSearchActive: Bool = false
+    @State private var recursiveResults: [RemoteFile] = []
+    @State private var isSearchingRecursively: Bool = false
+
     @State private var isLoading: Bool = false
+    @State private var operationStatusText: String?
     @State private var errorMessage: String?
 
     @State private var activeVideoItem: VideoPlaybackItem?
     @State private var activePreviewFile: RemoteFile?
 
-    private var filteredFiles: [RemoteFile] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return files }
-        return files.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    // File management dialogs
+    @State private var isShowingUploadPicker: Bool = false
+    @State private var isShowingNewFolderAlert: Bool = false
+    @State private var newFolderName: String = ""
+
+    @State private var renameTarget: RemoteFile?
+    @State private var renameText: String = ""
+
+    @State private var moveTarget: RemoteFile?
+    @State private var moveDestinationPath: String = ""
+
+    @State private var deleteTarget: RemoteFile?
+
+    private var remoteName: String {
+        bridge.selectedRemote?.name ?? ""
     }
 
+    private var displayedFiles: [RemoteFile] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source: [RemoteFile]
+        if isRecursiveSearchActive && !query.isEmpty {
+            source = recursiveResults
+        } else if !query.isEmpty {
+            source = files.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        } else {
+            source = files
+        }
+        return stateStore.sortFiles(source)
+    }
+
+    private let gridColumns = [
+        GridItem(.adaptive(minimum: 112, maximum: 170), spacing: 12)
+    ]
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             AmbientBackground()
 
             if !bridge.hasConfig {
                 unconfiguredStateView
-            } else if isLoading && files.isEmpty {
+            } else if (isLoading && files.isEmpty) || isSearchingRecursively {
                 VStack(spacing: 14) {
                     ProgressView()
                         .scaleEffect(1.2)
-                    Text("復号して読み込み中...")
+                    Text(isSearchingRecursively ? "サブフォルダを含めて検索中..." : "復号して読み込み中...")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorMessage, files.isEmpty {
                 errorStateView(message: errorMessage)
-            } else if filteredFiles.isEmpty {
+            } else if displayedFiles.isEmpty {
                 emptyStateView
             } else {
-                List {
-                    Section {
-                        ForEach(filteredFiles) { file in
-                            if file.isDir {
-                                NavigationLink {
-                                    FileBrowserView(currentPath: file.path, title: file.name)
-                                } label: {
-                                    FileRowView(file: file)
-                                }
-                            } else {
-                                Button {
-                                    handleFileTap(file)
-                                } label: {
-                                    FileRowView(file: file)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } header: {
-                        if currentPath.isEmpty, let remote = bridge.selectedRemote {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(bridge.serverState.isRunning ? Color.green : Color.orange)
-                                    .frame(width: 8, height: 8)
-                                Text("\(remote.name) (\(remote.displayBadge)) • \(filteredFiles.count) 件")
-                            }
-                            .font(.caption.weight(.medium))
-                        }
-                    }
+                if stateStore.viewMode == .grid {
+                    gridContentView
+                } else {
+                    listContentView
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .refreshable {
-                    await loadDirectory(forceRefresh: true)
+            }
+
+            if let operationStatusText {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                    Text(operationStatusText)
+                        .font(.caption.weight(.semibold))
                 }
-                .safeAreaInset(edge: .bottom) {
-                    if audioPlayer.currentTrack != nil {
-                        Color.clear.frame(height: 76)
-                    }
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .navigationTitle(currentPath.isEmpty ? (bridge.selectedRemote?.name ?? title) : title)
         .navigationBarTitleDisplayMode(currentPath.isEmpty ? .large : .inline)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "ファイル名で検索")
+        .onChange(of: searchText) { newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                isRecursiveSearchActive = false
+                recursiveResults = []
+            }
+        }
+        .onSubmit(of: .search) {
+            if isRecursiveSearchActive {
+                Task { await runRecursiveSearch() }
+            }
+        }
         .toolbar {
-            if currentPath.isEmpty && bridge.remotes.count > 1 {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if bridge.hasConfig {
+                    // Add / Upload menu
                     Menu {
-                        ForEach(bridge.remotes) { remote in
+                        Button {
+                            isShowingUploadPicker = true
+                        } label: {
+                            Label("ファイルをアップロード", systemImage: "arrow.up.doc")
+                        }
+
+                        Button {
+                            newFolderName = ""
+                            isShowingNewFolderAlert = true
+                        } label: {
+                            Label("新規フォルダを作成", systemImage: "folder.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+
+                    // View & Sort menu
+                    Menu {
+                        Section("表示切替") {
                             Button {
-                                Task {
-                                    await bridge.selectRemote(remote)
-                                    await loadDirectory()
-                                }
+                                stateStore.viewMode = stateStore.viewMode == .list ? .grid : .list
                             } label: {
-                                HStack {
-                                    Text("\(remote.name) (\(remote.displayBadge))")
-                                    if bridge.selectedRemote == remote {
-                                        Image(systemName: "checkmark")
+                                Label(
+                                    stateStore.viewMode == .list ? "グリッド表示に切替" : "リスト表示に切替",
+                                    systemImage: stateStore.viewMode == .list ? "square.grid.2x2" : "list.bullet"
+                                )
+                            }
+                        }
+
+                        Section("並び替え") {
+                            ForEach(FileSortField.allCases) { field in
+                                Button {
+                                    if stateStore.sortField == field {
+                                        stateStore.sortAscending.toggle()
+                                    } else {
+                                        stateStore.sortField = field
+                                        stateStore.sortAscending = true
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(field.label)
+                                        if stateStore.sortField == field {
+                                            Image(systemName: stateStore.sortAscending ? "arrow.up" : "arrow.down")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if currentPath.isEmpty && bridge.remotes.count > 1 {
+                            Section("リモート切替") {
+                                ForEach(bridge.remotes) { remote in
+                                    Button {
+                                        Task {
+                                            await bridge.selectRemote(remote)
+                                            await loadDirectory(forceRefresh: true)
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Text("\(remote.name) (\(remote.displayBadge))")
+                                            if bridge.selectedRemote == remote {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     } label: {
-                        Label("リモート切替", systemImage: "externaldrive.connected.to.line.below")
+                        Image(systemName: "ellipsis.circle")
                     }
                 }
             }
@@ -120,6 +201,78 @@ struct FileBrowserView: View {
         .task(id: "\(bridge.selectedRemote?.name ?? "")|\(currentPath)") {
             guard bridge.hasConfig else { return }
             await loadDirectory(forceRefresh: false)
+        }
+        .fileImporter(
+            isPresented: $isShowingUploadPicker,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            handleUploadSelection(result)
+        }
+        .alert("新規フォルダ作成", isPresented: $isShowingNewFolderAlert) {
+            TextField("フォルダ名", text: $newFolderName)
+                .autocorrectionDisabled(true)
+            Button("作成") {
+                let name = newFolderName
+                Task { await createNewFolder(named: name) }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("現在のフォルダ内に暗号化フォルダを作成します。")
+        }
+        .alert("名前の変更", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("新しい名前", text: $renameText)
+                .autocorrectionDisabled(true)
+            Button("変更") {
+                if let target = renameTarget {
+                    let newName = renameText
+                    renameTarget = nil
+                    Task { await performRename(target, newName: newName) }
+                }
+            }
+            Button("キャンセル", role: .cancel) { renameTarget = nil }
+        }
+        .alert("移動先パス", isPresented: Binding(
+            get: { moveTarget != nil },
+            set: { if !$0 { moveTarget = nil } }
+        )) {
+            TextField("例: Archive/2026", text: $moveDestinationPath)
+                .autocorrectionDisabled(true)
+            Button("移動") {
+                if let target = moveTarget {
+                    let destDir = moveDestinationPath
+                    moveTarget = nil
+                    Task { await performMove(target, toDirectory: destDir) }
+                }
+            }
+            Button("キャンセル", role: .cancel) { moveTarget = nil }
+        } message: {
+            Text("移動先フォルダの相対パスを入力してください（ルートへ移動する場合は空欄）。")
+        }
+        .confirmationDialog(
+            "「\(deleteTarget?.name ?? "")」を削除しますか？",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("完全に削除", role: .destructive) {
+                if let target = deleteTarget {
+                    deleteTarget = nil
+                    Task { await performDelete(target) }
+                }
+            }
+            Button("キャンセル", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if deleteTarget?.isDir == true {
+                Text("フォルダ内のすべてのファイルも完全に削除されます。")
+            } else {
+                Text("リモート上の暗号化ファイルが削除されます。")
+            }
         }
         .fullScreenCover(item: $activeVideoItem) { item in
             VideoPlayerView(item: item)
@@ -140,6 +293,214 @@ struct FileBrowserView: View {
         }
     }
 
+    // MARK: - List & Grid Views
+
+    private var listContentView: some View {
+        List {
+            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Section {
+                    recursiveSearchBanner
+                }
+            }
+
+            Section {
+                ForEach(displayedFiles) { file in
+                    let isFav = stateStore.isFavorite(remoteName: remoteName, path: file.path)
+                    let resume = stateStore.playbackProgress(remoteName: remoteName, path: file.path)?.fraction
+
+                    Group {
+                        if file.isDir {
+                            NavigationLink {
+                                FileBrowserView(currentPath: file.path, title: file.name)
+                            } label: {
+                                FileRowView(
+                                    file: file,
+                                    isFavorite: isFav,
+                                    showParentPath: isRecursiveSearchActive
+                                )
+                            }
+                        } else {
+                            Button {
+                                handleFileTap(file)
+                            } label: {
+                                FileRowView(
+                                    file: file,
+                                    isFavorite: isFav,
+                                    resumeFraction: resume,
+                                    showParentPath: isRecursiveSearchActive
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .contextMenu {
+                        fileContextMenu(for: file)
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            stateStore.toggleFavorite(remoteName: remoteName, file: file)
+                        } label: {
+                            Label(isFav ? "解除" : "お気に入り", systemImage: isFav ? "star.slash" : "star.fill")
+                        }
+                        .tint(.yellow)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            deleteTarget = file
+                        } label: {
+                            Label("削除", systemImage: "trash")
+                        }
+                    }
+                }
+            } header: {
+                sectionHeaderView
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .refreshable {
+            await loadDirectory(forceRefresh: true)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if audioPlayer.currentTrack != nil {
+                Color.clear.frame(height: 76)
+            }
+        }
+    }
+
+    private var gridContentView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    recursiveSearchBanner
+                        .padding(.horizontal, 16)
+                }
+
+                sectionHeaderView
+                    .padding(.horizontal, 18)
+
+                LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(displayedFiles) { file in
+                        let isFav = stateStore.isFavorite(remoteName: remoteName, path: file.path)
+                        let resume = stateStore.playbackProgress(remoteName: remoteName, path: file.path)?.fraction
+
+                        Group {
+                            if file.isDir {
+                                NavigationLink {
+                                    FileBrowserView(currentPath: file.path, title: file.name)
+                                } label: {
+                                    FileGridItemView(
+                                        file: file,
+                                        remoteName: remoteName,
+                                        isFavorite: isFav,
+                                        resumeFraction: nil
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Button {
+                                    handleFileTap(file)
+                                } label: {
+                                    FileGridItemView(
+                                        file: file,
+                                        remoteName: remoteName,
+                                        isFavorite: isFav,
+                                        resumeFraction: resume
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .contextMenu {
+                            fileContextMenu(for: file)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            .padding(.vertical, 10)
+            .padding(.bottom, audioPlayer.currentTrack != nil ? 80 : 12)
+        }
+        .refreshable {
+            await loadDirectory(forceRefresh: true)
+        }
+    }
+
+    @ViewBuilder
+    private var sectionHeaderView: some View {
+        if currentPath.isEmpty, let remote = bridge.selectedRemote {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(bridge.serverState.isRunning ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text("\(remote.name) (\(remote.displayBadge)) • \(displayedFiles.count) 件")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+        } else {
+            Text("\(displayedFiles.count) 件")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var recursiveSearchBanner: some View {
+        HStack {
+            Label(
+                isRecursiveSearchActive ? "サブフォルダ横断検索中" : "現在のフォルダ内のみ検索中",
+                systemImage: isRecursiveSearchActive ? "folder.badge.questionmark" : "magnifyingglass"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button(isRecursiveSearchActive ? "このフォルダのみ" : "サブフォルダも検索") {
+                if isRecursiveSearchActive {
+                    isRecursiveSearchActive = false
+                    recursiveResults = []
+                } else {
+                    Task { await runRecursiveSearch() }
+                }
+            }
+            .font(.caption.weight(.semibold))
+        }
+    }
+
+    @ViewBuilder
+    private func fileContextMenu(for file: RemoteFile) -> some View {
+        let isFav = stateStore.isFavorite(remoteName: remoteName, path: file.path)
+        Button {
+            stateStore.toggleFavorite(remoteName: remoteName, file: file)
+        } label: {
+            Label(isFav ? "お気に入りから削除" : "お気に入りに追加", systemImage: isFav ? "star.slash" : "star")
+        }
+
+        Button {
+            renameText = file.name
+            renameTarget = file
+        } label: {
+            Label("名前を変更", systemImage: "pencil")
+        }
+
+        Button {
+            moveDestinationPath = (file.path as NSString).deletingLastPathComponent
+            moveTarget = file
+        } label: {
+            Label("移動...", systemImage: "folder")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deleteTarget = file
+        } label: {
+            Label("削除", systemImage: "trash")
+        }
+    }
+
+    // MARK: - Actions
+
     private func loadDirectory(forceRefresh: Bool = false) async {
         guard bridge.hasConfig else { return }
         isLoading = true
@@ -153,6 +514,21 @@ struct FileBrowserView: View {
         isLoading = false
     }
 
+    private func runRecursiveSearch() async {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        isSearchingRecursively = true
+        errorMessage = nil
+        do {
+            let found = try await bridge.searchRecursive(query: query, basePath: currentPath)
+            self.recursiveResults = found
+            self.isRecursiveSearchActive = true
+        } catch {
+            self.errorMessage = error.localizedDescription
+        }
+        isSearchingRecursively = false
+    }
+
     private func handleFileTap(_ file: RemoteFile) {
         switch file.mediaKind {
         case .folder:
@@ -160,22 +536,120 @@ struct FileBrowserView: View {
         case .video:
             Task {
                 do {
-                    let url = try await bridge.ensureStreamURL(for: file)
-                    // Pause audio player if a video is starting
+                    _ = try await bridge.ensureStreamURL(for: file)
                     if audioPlayer.isPlaying {
-                        audioPlayer.togglePlayPause()
+                        audioPlayer.pause()
                     }
-                    activeVideoItem = VideoPlaybackItem(file: file, streamURL: url)
+                    let videos = displayedFiles.filter { $0.mediaKind == .video }
+                    let idx = videos.firstIndex(of: file) ?? 0
+                    activeVideoItem = VideoPlaybackItem(
+                        remoteName: remoteName,
+                        playlist: videos.isEmpty ? [file] : videos,
+                        initialIndex: idx
+                    )
                 } catch {
                     errorMessage = error.localizedDescription
                 }
             }
         case .audio:
-            audioPlayer.play(track: file, in: filteredFiles, bridge: bridge)
+            audioPlayer.play(track: file, in: displayedFiles, bridge: bridge)
         case .image, .pdf, .text, .other:
             activePreviewFile = file
         }
     }
+
+    private func createNewFolder(named rawName: String) async {
+        let cleanName = rawName.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !cleanName.isEmpty else { return }
+        let fullPath = currentPath.isEmpty ? cleanName : "\(currentPath)/\(cleanName)"
+
+        operationStatusText = "フォルダを作成中..."
+        defer { operationStatusText = nil }
+
+        do {
+            try await bridge.createDirectory(at: fullPath)
+            await loadDirectory(forceRefresh: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performRename(_ file: RemoteFile, newName rawName: String) async {
+        let cleanName = rawName.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !cleanName.isEmpty, cleanName != file.name else { return }
+        let parent = (file.path as NSString).deletingLastPathComponent
+        let newPath = parent.isEmpty ? cleanName : "\(parent)/\(cleanName)"
+
+        operationStatusText = "名前を変更中..."
+        defer { operationStatusText = nil }
+
+        do {
+            try await bridge.renameOrMoveItem(file, to: newPath)
+            await loadDirectory(forceRefresh: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performMove(_ file: RemoteFile, toDirectory rawDir: String) async {
+        let cleanDir = rawDir.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let newPath = cleanDir.isEmpty ? file.name : "\(cleanDir)/\(file.name)"
+        guard newPath != file.path else { return }
+
+        operationStatusText = "移動中..."
+        defer { operationStatusText = nil }
+
+        do {
+            try await bridge.renameOrMoveItem(file, to: newPath)
+            await loadDirectory(forceRefresh: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performDelete(_ file: RemoteFile) async {
+        operationStatusText = "削除中..."
+        defer { operationStatusText = nil }
+
+        do {
+            try await bridge.deleteItem(file)
+            await loadDirectory(forceRefresh: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleUploadSelection(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard !urls.isEmpty else { return }
+            Task {
+                operationStatusText = "暗号化アップロード中 (0/\(urls.count))..."
+                defer { operationStatusText = nil }
+
+                for (index, url) in urls.enumerated() {
+                    operationStatusText = "暗号化アップロード中 (\(index + 1)/\(urls.count))..."
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed { url.stopAccessingSecurityScopedResource() }
+                    }
+                    let fileName = url.lastPathComponent
+                    let remotePath = currentPath.isEmpty ? fileName : "\(currentPath)/\(fileName)"
+                    do {
+                        try await bridge.uploadFile(from: url, toRemotePath: remotePath)
+                    } catch {
+                        errorMessage = "\(fileName) のアップロードに失敗: \(error.localizedDescription)"
+                        break
+                    }
+                }
+                await loadDirectory(forceRefresh: true)
+            }
+        case .failure(let error):
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Empty & Error States
 
     private var unconfiguredStateView: some View {
         GlassCard {
@@ -207,11 +681,27 @@ struct FileBrowserView: View {
                 Text(searchText.isEmpty ? "ファイルがありません" : "一致するファイルがありません")
                     .font(.headline)
 
-                if searchText.isEmpty {
-                    Button("再読み込み") {
-                        Task { await loadDirectory(forceRefresh: true) }
+                if !searchText.isEmpty && !isRecursiveSearchActive {
+                    Button {
+                        Task { await runRecursiveSearch() }
+                    } label: {
+                        Label("サブフォルダも含めて検索", systemImage: "folder.badge.questionmark")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
+                } else if searchText.isEmpty {
+                    HStack(spacing: 12) {
+                        Button("再読み込み") {
+                            Task { await loadDirectory(forceRefresh: true) }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            isShowingUploadPicker = true
+                        } label: {
+                            Label("アップロード", systemImage: "arrow.up.doc")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .padding(28)

@@ -6,6 +6,7 @@ struct DriveMountApp: App {
     @StateObject private var audioPlayer = AudioPlayerManager()
     @StateObject private var lockManager = AppLockManager()
     @StateObject private var securityPrefs = SecurityPreferences.shared
+    @StateObject private var stateStore = SecureStateStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -16,6 +17,7 @@ struct DriveMountApp: App {
                     .environmentObject(audioPlayer)
                     .environmentObject(lockManager)
                     .environmentObject(securityPrefs)
+                    .environmentObject(stateStore)
                     .blur(radius: (lockManager.isLocked || lockManager.isPrivacyShieldVisible) ? 20 : 0)
                     .allowsHitTesting(!lockManager.isLocked && !lockManager.isPrivacyShieldVisible)
 

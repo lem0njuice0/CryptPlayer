@@ -2,6 +2,15 @@ import SwiftUI
 
 struct FileRowView: View {
     let file: RemoteFile
+    var isFavorite: Bool = false
+    var resumeFraction: Double? = nil
+    var showParentPath: Bool = false
+
+    private var parentPath: String {
+        let ns = file.path as NSString
+        let dir = ns.deletingLastPathComponent
+        return dir.isEmpty ? "/" : dir
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -16,10 +25,25 @@ struct FileRowView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(file.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    Text(file.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.yellow)
+                    }
+                }
+
+                if showParentPath {
+                    Text(parentPath)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
 
                 HStack(spacing: 8) {
                     Text(file.formattedSize)
@@ -35,6 +59,12 @@ struct FileRowView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                if let fraction = resumeFraction, fraction > 0.01 {
+                    ProgressView(value: fraction)
+                        .tint(file.mediaKind == .video ? .purple : .pink)
+                        .frame(maxWidth: 140)
                 }
             }
 

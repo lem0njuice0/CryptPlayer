@@ -4,13 +4,16 @@
 package librclone
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
+	"time"
 
 	// Register required backends (Google Drive, crypt, alias).
 	_ "github.com/rclone/rclone/backend/alias"
@@ -22,8 +25,10 @@ import (
 	_ "github.com/rclone/rclone/fs/operations"
 	_ "github.com/rclone/rclone/fs/sync"
 
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/cache"
 	"github.com/rclone/rclone/fs/config"
+	"github.com/rclone/rclone/fs/object"
 	rcbridge "github.com/rclone/rclone/librclone/librclone"
 )
 
@@ -267,4 +272,51 @@ func (e *Engine) ServerToken() string {
 // ServerRunning reports whether the local HTTP streaming server is active.
 func (e *Engine) ServerRunning() bool {
 	return IsServerRunning()
+}
+
+// InvalidateCache clears cached object metadata and decrypted streaming chunks.
+func (e *Engine) InvalidateCache() {
+	InvalidateServerCache()
+}
+
+// UploadFile streams a local file directly into remoteName at remotePath using
+// rclone's Fs.Put (encrypting on-the-fly for crypt remotes with minimal memory).
+func (e *Engine) UploadFile(remoteName string, remotePath string, localPath string) error {
+	remoteName = strings.TrimSpace(remoteName)
+	remotePath = strings.TrimPrefix(strings.TrimSpace(remotePath), "/")
+	if remoteName == "" || remotePath == "" || localPath == "" {
+		return errors.New("remoteName, remotePath, and localPath must not be empty")
+	}
+	if !strings.Contains(remoteName, ":") {
+		remoteName += ":"
+	}
+
+	Initialize()
+
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local file: %w", err)
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat local file: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	rcloneFs, err := fs.NewFs(ctx, remoteName)
+	if err != nil {
+		return fmt.Errorf("failed to open remote %q: %w", remoteName, err)
+	}
+
+	info := object.NewStaticObjectInfo(remotePath, st.ModTime(), st.Size(), true, nil, rcloneFs)
+	if _, err := rcloneFs.Put(ctx, f, info); err != nil {
+		return fmt.Errorf("upload failed: %w", err)
+	}
+
+	InvalidateServerCache()
+	return nil
 }

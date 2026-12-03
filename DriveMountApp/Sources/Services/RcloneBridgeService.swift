@@ -107,6 +107,8 @@ final class RcloneBridgeService: ObservableObject {
         try? keychain.deleteRcloneConfig()
         keychain.deleteSelectedRemote()
         TempCacheManager.shared.purgeAll()
+        ThumbnailCacheManager.shared.purgeAll()
+        SecureStateStore.shared.wipeAll()
         directoryCache.removeAll()
         hasConfig = false
         remotes = []
@@ -133,7 +135,9 @@ final class RcloneBridgeService: ObservableObject {
     /// local HTTP server when entering background with no active media playback.
     func handleSceneDidEnterBackground(isAudioActive: Bool) {
         syncRefreshedConfigIfNeeded()
+        SecureStateStore.shared.flushNow()
         TempCacheManager.shared.purgeAll()
+        ThumbnailCacheManager.shared.purgeAll()
         directoryCache.removeAll()
 
         if SecurityPreferences.shared.autoStopServerInBackground && !isAudioActive && !isVideoPlaying {
@@ -232,6 +236,141 @@ final class RcloneBridgeService: ObservableObject {
         directoryCache[cacheKey] = DirectoryCacheEntry(files: sorted, fetchedAt: Date())
 
         return sorted
+    }
+
+    /// Recursively searches files and folders under basePath matching query.
+    func searchRecursive(query: String, basePath: String = "") async throws -> [RemoteFile] {
+        guard let remote = selectedRemote else {
+            throw AppError.noRemotesFound
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let payload: [String: Any] = [
+            "fs": remote.remoteSpec,
+            "remote": basePath,
+            "opt": [
+                "recurse": true,
+                "noModTime": false,
+                "showEncrypted": false,
+                "noMimeType": false
+            ]
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
+            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+        }
+
+        let outputJSON = try await callRPC(method: "operations/list", inputJSON: inputJSON)
+        syncRefreshedConfigIfNeeded()
+
+        guard let outData = outputJSON.data(using: .utf8) else {
+            throw AppError.rpcFailed("レスポンスのデコードに失敗しました。")
+        }
+        let decoded = try JSONDecoder().decode(RcloneListResponse.self, from: outData)
+        return decoded.list.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    // MARK: - File Management Operations
+
+    func createDirectory(at path: String) async throws {
+        guard let remote = selectedRemote else {
+            throw AppError.noRemotesFound
+        }
+        let cleanPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !cleanPath.isEmpty else {
+            throw AppError.rpcFailed("フォルダ名を入力してください。")
+        }
+
+        let payload: [String: Any] = [
+            "fs": remote.remoteSpec,
+            "remote": cleanPath
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
+            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+        }
+
+        _ = try await callRPC(method: "operations/mkdir", inputJSON: inputJSON)
+        afterMutation()
+    }
+
+    func deleteItem(_ file: RemoteFile) async throws {
+        guard let remote = selectedRemote else {
+            throw AppError.noRemotesFound
+        }
+        let method = file.isDir ? "operations/purge" : "operations/deletefile"
+        let payload: [String: Any] = [
+            "fs": remote.remoteSpec,
+            "remote": file.path
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
+            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+        }
+
+        _ = try await callRPC(method: method, inputJSON: inputJSON)
+        afterMutation()
+    }
+
+    func renameOrMoveItem(_ file: RemoteFile, to newPath: String) async throws {
+        guard let remote = selectedRemote else {
+            throw AppError.noRemotesFound
+        }
+        let cleanDest = newPath.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !cleanDest.isEmpty, cleanDest != file.path else { return }
+
+        if file.isDir {
+            let payload: [String: Any] = [
+                "srcFs": "\(remote.remoteSpec)\(file.path)",
+                "dstFs": "\(remote.remoteSpec)\(cleanDest)",
+                "deleteEmptySrcDirs": true
+            ]
+            let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+            guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
+                throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            }
+            _ = try await callRPC(method: "sync/move", inputJSON: inputJSON)
+        } else {
+            let payload: [String: Any] = [
+                "srcFs": remote.remoteSpec,
+                "srcRemote": file.path,
+                "dstFs": remote.remoteSpec,
+                "dstRemote": cleanDest
+            ]
+            let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+            guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
+                throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            }
+            _ = try await callRPC(method: "operations/movefile", inputJSON: inputJSON)
+        }
+        afterMutation()
+    }
+
+    func uploadFile(from localURL: URL, toRemotePath remotePath: String) async throws {
+        guard let remote = selectedRemote else {
+            throw AppError.noRemotesFound
+        }
+        #if canImport(Librclone)
+        guard let engine else { throw AppError.engineUnavailable }
+        let remoteSpec = remote.remoteSpec
+        let localPath = localURL.path
+        try await Task.detached(priority: .userInitiated) {
+            try engine.uploadFile(remoteSpec, remotePath: remotePath, localPath: localPath)
+        }.value
+        afterMutation()
+        #else
+        throw AppError.engineUnavailable
+        #endif
+    }
+
+    private func afterMutation() {
+        syncRefreshedConfigIfNeeded()
+        directoryCache.removeAll()
+        ThumbnailCacheManager.shared.purgeAll()
+        #if canImport(Librclone)
+        engine?.invalidateCache()
+        #endif
     }
 
     func streamURL(for file: RemoteFile) -> URL? {

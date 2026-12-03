@@ -319,6 +319,21 @@ func IsServerRunning() bool {
 	return activeServer != nil
 }
 
+// InvalidateServerCache clears cached fs.Object metadata and decrypted chunks
+// after mutating operations (upload, rename, move, delete).
+func InvalidateServerCache() {
+	serverMu.Lock()
+	srv := activeServer
+	serverMu.Unlock()
+	if srv == nil {
+		return
+	}
+	srv.chunkCache.purge()
+	srv.objMu.Lock()
+	srv.objCache = make(map[string]cachedObject)
+	srv.objMu.Unlock()
+}
+
 func normalizeLoopbackAddr(addr string) (string, error) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" || addr == ":0" {

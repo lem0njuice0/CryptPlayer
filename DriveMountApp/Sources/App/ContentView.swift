@@ -3,10 +3,12 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
+    @EnvironmentObject private var stateStore: SecureStateStore
     @State private var selectedTab: AppTab = .files
 
     enum AppTab: Hashable {
         case files
+        case favorites
         case settings
     }
 
@@ -20,6 +22,14 @@ struct ContentView: View {
                     Label("ファイル", systemImage: "folder.fill")
                 }
                 .tag(AppTab.files)
+
+                NavigationStack {
+                    FavoritesView()
+                }
+                .tabItem {
+                    Label("お気に入り", systemImage: "star.fill")
+                }
+                .tag(AppTab.favorites)
 
                 NavigationStack {
                     SettingsView()
@@ -41,6 +51,8 @@ struct ContentView: View {
         .sheet(isPresented: $audioPlayer.isShowingFullPlayer) {
             AudioPlayerSheet()
                 .environmentObject(audioPlayer)
+                .environmentObject(bridge)
+                .environmentObject(stateStore)
         }
         .onChange(of: bridge.hasConfig) { hasConfig in
             if !hasConfig {

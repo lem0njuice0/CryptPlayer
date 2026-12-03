@@ -4,8 +4,13 @@ import SwiftUI
 
 struct VideoPlaybackItem: Identifiable {
     let id = UUID()
-    let file: RemoteFile
-    let streamURL: URL
+    let remoteName: String
+    let playlist: [RemoteFile]
+    let initialIndex: Int
+
+    var initialFile: RemoteFile {
+        playlist.indices.contains(initialIndex) ? playlist[initialIndex] : playlist[0]
+    }
 }
 
 struct VideoPlayerView: View {
@@ -15,12 +20,42 @@ struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var player: AVPlayer?
+    @State private var currentIndex: Int = 0
+    @State private var playbackRate: Float = 1.0
+    @State private var autoPlayNext: Bool = true
+    @State private var isLoadingTrack: Bool = false
+    @State private var errorMessage: String?
+
+    @State private var timeObserver: Any?
+    @State private var endObserver: NSObjectProtocol?
+    @State private var lastSavedSeconds: Double = 0
+
+    private static let availableRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+
+    private var currentFile: RemoteFile? {
+        item.playlist.indices.contains(currentIndex) ? item.playlist[currentIndex] : nil
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            if let player {
+            if let errorMessage {
+                VStack(spacing: 16) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.orange)
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Button("閉じる") {
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else if let player, !isLoadingTrack {
                 AVPlayerControllerRepresentable(
                     player: player,
                     updatesNowPlayingInfoCenter: !securityPrefs.hideLockScreenMetadata
@@ -32,40 +67,261 @@ struct VideoPlayerView: View {
                     .foregroundStyle(.white)
             }
 
-            Button {
-                player?.pause()
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial, in: Circle())
+            // Compact top overlay toolbar
+            HStack(spacing: 10) {
+                if let file = currentFile {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(file.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if item.playlist.count > 1 {
+                            Text("\(currentIndex + 1) / \(item.playlist.count)")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 8) {
+                    if item.playlist.count > 1 {
+                        Button {
+                            playVideo(at: currentIndex - 1)
+                        } label: {
+                            Image(systemName: "backward.end.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                        }
+                        .disabled(currentIndex <= 0)
+                        .opacity(currentIndex <= 0 ? 0.35 : 1)
+
+                        Button {
+                            playVideo(at: currentIndex + 1)
+                        } label: {
+                            Image(systemName: "forward.end.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                        }
+                        .disabled(currentIndex + 1 >= item.playlist.count)
+                        .opacity(currentIndex + 1 >= item.playlist.count ? 0.35 : 1)
+                    }
+
+                    Button {
+                        skip(by: -10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                    }
+
+                    Button {
+                        skip(by: 10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                    }
+
+                    Menu {
+                        Section("再生速度") {
+                            ForEach(Self.availableRates, id: \.self) { rate in
+                                Button {
+                                    setRate(rate)
+                                } label: {
+                                    HStack {
+                                        Text(formatRate(rate))
+                                        if playbackRate == rate {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if item.playlist.count > 1 {
+                            Section("連続再生") {
+                                Button {
+                                    autoPlayNext.toggle()
+                                } label: {
+                                    HStack {
+                                        Text("次の動画を自動再生")
+                                        if autoPlayNext {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(formatRate(playbackRate))
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+
+                Button {
+                    saveCurrentProgress()
+                    cleanupPlayer()
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
             }
-            .padding(.top, 16)
-            .padding(.trailing, 16)
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
         }
         .onAppear {
             bridge.isVideoPlaying = true
-            configureAudioSessionForVideo()
-            let asset = AVURLAsset(url: item.streamURL)
-            let playerItem = AVPlayerItem(asset: asset)
-            let avPlayer = AVPlayer(playerItem: playerItem)
-            avPlayer.automaticallyWaitsToMinimizeStalling = true
-            self.player = avPlayer
-            avPlayer.play()
+            currentIndex = item.initialIndex
+            playVideo(at: item.initialIndex)
         }
         .onDisappear {
-            player?.pause()
-            player = nil
+            saveCurrentProgress()
+            cleanupPlayer()
             bridge.isVideoPlaying = false
         }
+    }
+
+    private func playVideo(at index: Int) {
+        guard item.playlist.indices.contains(index) else { return }
+        saveCurrentProgress()
+        cleanupPlayer()
+
+        currentIndex = index
+        let targetFile = item.playlist[index]
+        isLoadingTrack = true
+        errorMessage = nil
+        lastSavedSeconds = 0
+
+        Task {
+            do {
+                let url = try await bridge.ensureStreamURL(for: targetFile)
+                configureAudioSessionForVideo()
+
+                let asset = AVURLAsset(url: url)
+                let playerItem = AVPlayerItem(asset: asset)
+                playerItem.audioTimePitchAlgorithm = .timeDomain
+                let avPlayer = AVPlayer(playerItem: playerItem)
+                avPlayer.automaticallyWaitsToMinimizeStalling = true
+
+                if let saved = SecureStateStore.shared.playbackProgress(remoteName: item.remoteName, path: targetFile.path),
+                   saved.position >= 3.0 {
+                    let resumeCM = CMTime(seconds: saved.position, preferredTimescale: 600)
+                    await avPlayer.seek(to: resumeCM, toleranceBefore: .zero, toleranceAfter: .zero)
+                    lastSavedSeconds = saved.position
+                }
+
+                let interval = CMTime(seconds: 2.0, preferredTimescale: 600)
+                let observer = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+                    let secs = time.seconds
+                    Task { @MainActor in
+                        if secs.isFinite && abs(secs - lastSavedSeconds) >= 10.0 {
+                            if let dur = avPlayer.currentItem?.duration.seconds, dur.isFinite, dur > 5 {
+                                SecureStateStore.shared.savePlaybackProgress(
+                                    remoteName: item.remoteName,
+                                    path: targetFile.path,
+                                    position: secs,
+                                    duration: dur
+                                )
+                                lastSavedSeconds = secs
+                            }
+                        }
+                    }
+                }
+
+                let endObs = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemDidPlayToEndTime,
+                    object: playerItem,
+                    queue: .main
+                ) { _ in
+                    Task { @MainActor in
+                        SecureStateStore.shared.clearPlaybackProgress(remoteName: item.remoteName, path: targetFile.path)
+                        if autoPlayNext && currentIndex + 1 < item.playlist.count {
+                            playVideo(at: currentIndex + 1)
+                        }
+                    }
+                }
+
+                self.timeObserver = observer
+                self.endObserver = endObs
+                self.player = avPlayer
+                self.isLoadingTrack = false
+                avPlayer.playImmediately(atRate: playbackRate)
+            } catch {
+                self.errorMessage = error.localizedDescription
+                self.isLoadingTrack = false
+            }
+        }
+    }
+
+    private func setRate(_ rate: Float) {
+        playbackRate = rate
+        if let player, player.timeControlStatus == .playing {
+            player.rate = rate
+        }
+    }
+
+    private func skip(by seconds: Double) {
+        guard let player else { return }
+        let current = player.currentTime().seconds
+        guard current.isFinite else { return }
+        let dur = player.currentItem?.duration.seconds ?? .infinity
+        let upper = dur.isFinite ? dur : max(current + seconds, 0)
+        let target = max(0, min(current + seconds, upper))
+        let cmTime = CMTime(seconds: target, preferredTimescale: 600)
+        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func saveCurrentProgress() {
+        guard let player, let file = currentFile else { return }
+        let pos = player.currentTime().seconds
+        let dur = player.currentItem?.duration.seconds ?? 0
+        guard pos.isFinite, dur.isFinite, dur > 5 else { return }
+        SecureStateStore.shared.savePlaybackProgress(
+            remoteName: item.remoteName,
+            path: file.path,
+            position: pos,
+            duration: dur
+        )
+    }
+
+    private func cleanupPlayer() {
+        if let observer = timeObserver, let player {
+            player.removeTimeObserver(observer)
+        }
+        timeObserver = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        player?.pause()
+        player = nil
     }
 
     private func configureAudioSessionForVideo() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback, options: [])
         try? session.setActive(true)
+    }
+
+    private func formatRate(_ rate: Float) -> String {
+        rate == floor(rate) ? String(format: "%.1fx", rate) : String(format: "%.2gx", rate)
     }
 }
 

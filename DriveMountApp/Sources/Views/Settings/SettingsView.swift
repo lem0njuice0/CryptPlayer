@@ -308,9 +308,11 @@ struct SettingsView: View {
 
                 Button {
                     TempCacheManager.shared.purgeAll()
-                    showAlert(title: "完了", message: "一時プレビューキャッシュを削除しました。")
+                    ThumbnailCacheManager.shared.purgeAll()
+                    bridge.invalidateDirectoryCache()
+                    showAlert(title: "完了", message: "一時プレビュー・サムネイル・ディレクトリキャッシュを削除しました。")
                 } label: {
-                    Label("一時プレビューキャッシュを削除", systemImage: "trash")
+                    Label("すべてのキャッシュを削除", systemImage: "trash")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
