@@ -217,6 +217,7 @@ jobs:
             echo "Error: DriveMountApp.app not found at $APP_PATH"
             exit 1
           fi
+          plutil -p "$APP_PATH/Info.plist"
           rm -rf build/Payload build/DriveMountApp-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
