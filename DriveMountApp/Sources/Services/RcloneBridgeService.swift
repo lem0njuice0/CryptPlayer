@@ -32,20 +32,42 @@ final class RcloneBridgeService: ObservableObject {
     @Published private(set) var selectedRemote: RcloneRemote?
     @Published private(set) var serverState: ServerState = .stopped
     @Published private(set) var serverAddress: String = ""
+    @Published var isVideoPlaying: Bool = false
     @Published var lastErrorMessage: String?
 
+    private var serverToken: String = ""
+    private var lastSyncedConfigRevision: Int64 = 0
+
+    private struct DirectoryCacheEntry {
+        let files: [RemoteFile]
+        let fetchedAt: Date
+    }
+    private var directoryCache: [String: DirectoryCacheEntry] = [:]
+    private let directoryCacheTTL: TimeInterval = 60
+    private let maxDirectoryCacheEntries = 32
+
     private let keychain = KeychainManager.shared
+    private let ephemeralSession: URLSession
+
     #if canImport(Librclone)
     private let engine: LibrcloneEngine? = LibrcloneNewEngine()
     #endif
 
     private static let pathSegmentAllowed: CharacterSet = {
         var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/+;")
+        allowed.remove(charactersIn: "/+;#?")
         return allowed
     }()
 
     init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 3.0
+        self.ephemeralSession = URLSession(configuration: config)
+
         #if canImport(Librclone)
         engine?.bootEngine()
         #endif
@@ -79,21 +101,44 @@ final class RcloneBridgeService: ObservableObject {
 
     func clearConfig() {
         stopServer()
+        #if canImport(Librclone)
+        engine?.wipeConfig()
+        #endif
         try? keychain.deleteRcloneConfig()
         keychain.deleteSelectedRemote()
         TempCacheManager.shared.purgeAll()
+        directoryCache.removeAll()
         hasConfig = false
         remotes = []
         selectedRemote = nil
         serverAddress = ""
+        serverToken = ""
+        lastSyncedConfigRevision = 0
         serverState = .stopped
         lastErrorMessage = nil
     }
 
     func selectRemote(_ remote: RcloneRemote) async {
         selectedRemote = remote
+        directoryCache.removeAll()
         try? keychain.saveSelectedRemote(remote.name)
         await startLocalServer(for: remote)
+    }
+
+    func invalidateDirectoryCache() {
+        directoryCache.removeAll()
+    }
+
+    /// Persists any refreshed OAuth tokens to Keychain and optionally stops the
+    /// local HTTP server when entering background with no active media playback.
+    func handleSceneDidEnterBackground(isAudioActive: Bool) {
+        syncRefreshedConfigIfNeeded()
+        TempCacheManager.shared.purgeAll()
+        directoryCache.removeAll()
+
+        if SecurityPreferences.shared.autoStopServerInBackground && !isAudioActive && !isVideoPlaying {
+            stopServer()
+        }
     }
 
     /// Verifies that the local loopback server is still responsive after returning
@@ -102,21 +147,27 @@ final class RcloneBridgeService: ObservableObject {
         guard hasConfig, let remote = selectedRemote else { return }
 
         if await isLocalServerHealthy() {
+            syncRefreshedConfigIfNeeded()
             return
         }
 
-        // Re-apply config from Keychain in case iOS purged tmp/ while suspended.
-        if let savedConfig = try? keychain.loadRcloneConfig(), !savedConfig.isEmpty {
+        // Only reload from Keychain if in-memory config was somehow cleared;
+        // otherwise preserve the in-memory config (which may hold newer OAuth tokens).
+        #if canImport(Librclone)
+        let currentExport = engine?.exportConfig() ?? ""
+        if currentExport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let savedConfig = try? keychain.loadRcloneConfig(), !savedConfig.isEmpty {
             try? await setEngineConfig(savedConfig)
         }
+        #endif
+
         await startLocalServer(for: remote)
     }
 
     func restartServer() async {
         guard let remote = selectedRemote else { return }
-        if let savedConfig = try? keychain.loadRcloneConfig(), !savedConfig.isEmpty {
-            try? await setEngineConfig(savedConfig)
-        }
+        syncRefreshedConfigIfNeeded()
+        directoryCache.removeAll()
         await startLocalServer(for: remote)
     }
 
@@ -125,12 +176,19 @@ final class RcloneBridgeService: ObservableObject {
         engine?.stopServer()
         #endif
         serverAddress = ""
+        serverToken = ""
         serverState = .stopped
     }
 
-    func listDirectory(path: String) async throws -> [RemoteFile] {
+    func listDirectory(path: String, forceRefresh: Bool = false) async throws -> [RemoteFile] {
         guard let remote = selectedRemote else {
             throw AppError.noRemotesFound
+        }
+
+        let cacheKey = "\(remote.name)|\(path)"
+        if !forceRefresh, let cached = directoryCache[cacheKey],
+           Date().timeIntervalSince(cached.fetchedAt) < directoryCacheTTL {
+            return cached.files
         }
 
         let payload: [String: Any] = [
@@ -150,21 +208,34 @@ final class RcloneBridgeService: ObservableObject {
         }
 
         let outputJSON = try await callRPC(method: "operations/list", inputJSON: inputJSON)
+        syncRefreshedConfigIfNeeded()
+
         guard let outData = outputJSON.data(using: .utf8) else {
             throw AppError.rpcFailed("レスポンスのデコードに失敗しました。")
         }
 
         let decoded = try JSONDecoder().decode(RcloneListResponse.self, from: outData)
-        return decoded.list.sorted { lhs, rhs in
+        let sorted = decoded.list.sorted { lhs, rhs in
             if lhs.isDir != rhs.isDir {
                 return lhs.isDir && !rhs.isDir
             }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+
+        if directoryCache.count >= maxDirectoryCacheEntries {
+            let now = Date()
+            directoryCache = directoryCache.filter { now.timeIntervalSince($0.value.fetchedAt) < directoryCacheTTL }
+            if directoryCache.count >= maxDirectoryCacheEntries {
+                directoryCache.removeAll()
+            }
+        }
+        directoryCache[cacheKey] = DirectoryCacheEntry(files: sorted, fetchedAt: Date())
+
+        return sorted
     }
 
     func streamURL(for file: RemoteFile) -> URL? {
-        guard !serverAddress.isEmpty else { return nil }
+        guard !serverAddress.isEmpty, !serverToken.isEmpty else { return nil }
         let normalizedPath = file.path.hasPrefix("/") ? String(file.path.dropFirst()) : file.path
         let encodedSegments = normalizedPath
             .split(separator: "/", omittingEmptySubsequences: false)
@@ -173,7 +244,7 @@ final class RcloneBridgeService: ObservableObject {
             }
             .joined(separator: "/")
 
-        return URL(string: "http://\(serverAddress)/\(encodedSegments)")
+        return URL(string: "http://\(serverAddress)/s/\(serverToken)/\(encodedSegments)")
     }
 
     func ensureStreamURL(for file: RemoteFile) async throws -> URL {
@@ -188,6 +259,19 @@ final class RcloneBridgeService: ObservableObject {
 
     // MARK: - Private
 
+    private func syncRefreshedConfigIfNeeded() {
+        #if canImport(Librclone)
+        guard hasConfig, let engine else { return }
+        let currentRev = engine.configRevision()
+        guard currentRev != lastSyncedConfigRevision else { return }
+        let updated = engine.exportConfig().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !updated.isEmpty else { return }
+        if (try? keychain.saveRcloneConfig(updated)) != nil {
+            lastSyncedConfigRevision = currentRev
+        }
+        #endif
+    }
+
     private func applyConfig(_ content: String, persistToKeychain: Bool) async throws {
         let parsed = RcloneConfigParser.parseRemotes(from: content)
         guard !parsed.isEmpty else {
@@ -200,6 +284,13 @@ final class RcloneBridgeService: ObservableObject {
             try keychain.saveRcloneConfig(content)
         }
 
+        #if canImport(Librclone)
+        if let engine {
+            lastSyncedConfigRevision = engine.configRevision()
+        }
+        #endif
+
+        self.directoryCache.removeAll()
         self.hasConfig = true
         self.remotes = parsed
         self.lastErrorMessage = nil
@@ -254,19 +345,22 @@ final class RcloneBridgeService: ObservableObject {
         }
         do {
             let remoteSpec = remote.remoteSpec
-            let boundAddr = try await Task.detached(priority: .userInitiated) { () throws -> String in
+            let (boundAddr, token) = try await Task.detached(priority: .userInitiated) { () throws -> (String, String) in
                 try engine.startServer(remoteSpec, addr: "127.0.0.1:0")
-                return engine.serverAddr()
+                return (engine.serverAddr(), engine.serverToken())
             }.value
 
-            guard !boundAddr.isEmpty else {
-                throw AppError.serverStartFailed("ローカルポートの取得に失敗しました。")
+            guard !boundAddr.isEmpty, !token.isEmpty else {
+                throw AppError.serverStartFailed("ローカルサーバーの初期化に失敗しました。")
             }
             self.serverAddress = boundAddr
+            self.serverToken = token
             self.serverState = .running(boundAddr)
             self.lastErrorMessage = nil
+            syncRefreshedConfigIfNeeded()
         } catch {
             self.serverAddress = ""
+            self.serverToken = ""
             self.serverState = .error(error.localizedDescription)
             self.lastErrorMessage = error.localizedDescription
         }
@@ -276,15 +370,15 @@ final class RcloneBridgeService: ObservableObject {
     }
 
     private func isLocalServerHealthy() async -> Bool {
-        guard !serverAddress.isEmpty,
-              let url = URL(string: "http://\(serverAddress)/health") else {
+        guard !serverAddress.isEmpty, !serverToken.isEmpty,
+              let url = URL(string: "http://\(serverAddress)/health/\(serverToken)") else {
             return false
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 2.0
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await ephemeralSession.data(for: request)
             return (response as? HTTPURLResponse)?.statusCode == 200
         } catch {
             return false

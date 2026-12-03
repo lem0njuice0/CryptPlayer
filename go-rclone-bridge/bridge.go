@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 
 	// Register required backends (Google Drive, crypt, alias).
@@ -23,17 +24,23 @@ import (
 
 	"github.com/rclone/rclone/fs/cache"
 	"github.com/rclone/rclone/fs/config"
-	"github.com/rclone/rclone/fs/config/configfile"
 	rcbridge "github.com/rclone/rclone/librclone/librclone"
+)
+
+const (
+	// Cap Go heap usage for iOS Jetsam safety and lower background footprint.
+	iosMemoryLimitBytes = 96 << 20 // 96 MiB
+	iosGCPercent        = 50
 )
 
 var (
 	initMu      sync.Mutex
 	initialized bool
-	configPath  string
+	memConfig   = newMemConfigStorage()
 )
 
-// Initialize initializes the embedded rclone engine.
+// Initialize initializes the embedded rclone engine with iOS-friendly memory
+// limits and installs the in-memory configuration storage.
 // Safe to call multiple times; subsequent calls are no-ops until Finalize is called.
 func Initialize() {
 	initMu.Lock()
@@ -42,60 +49,87 @@ func Initialize() {
 	if initialized {
 		return
 	}
+
+	debug.SetMemoryLimit(iosMemoryLimitBytes)
+	debug.SetGCPercent(iosGCPercent)
+
+	// Clean up any legacy plaintext config file left by older versions.
+	_ = os.Remove(filepath.Join(os.TempDir(), "drivemount_rclone.conf"))
+
 	rcbridge.Initialize()
+	config.SetData(memConfig)
 	initialized = true
 }
 
-// Finalize stops any running local streaming server, removes the temporary
-// runtime config file, and shuts down the embedded rclone engine.
+// Finalize stops any running local streaming server, wipes the in-memory
+// configuration, and shuts down the embedded rclone engine.
 func Finalize() {
 	StopLocalServer()
 
 	initMu.Lock()
 	defer initMu.Unlock()
 
-	if configPath != "" {
-		_ = os.Remove(configPath)
-		configPath = ""
-	}
+	memConfig.Clear()
+	_ = os.Remove(filepath.Join(os.TempDir(), "drivemount_rclone.conf"))
+
 	if !initialized {
 		return
 	}
 	cache.Clear()
 	rcbridge.Finalize()
 	initialized = false
+	debug.FreeOSMemory()
 }
 
-// SetConfig writes rclone.conf contents to a private 0600 file inside the app
-// sandbox temporary directory and loads it into rclone's active configuration.
+// SetConfig loads rclone.conf contents directly into memory without writing
+// any plaintext file to disk.
 func SetConfig(confContent string) error {
 	initMu.Lock()
 	defer initMu.Unlock()
 
 	if !initialized {
+		debug.SetMemoryLimit(iosMemoryLimitBytes)
+		debug.SetGCPercent(iosGCPercent)
 		rcbridge.Initialize()
 		initialized = true
 	}
 
-	tmpDir := os.TempDir()
-	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-		return fmt.Errorf("failed to prepare config directory: %w", err)
-	}
+	// Ensure any legacy plaintext file is removed.
+	_ = os.Remove(filepath.Join(os.TempDir(), "drivemount_rclone.conf"))
 
-	targetPath := filepath.Join(tmpDir, "drivemount_rclone.conf")
-	if err := os.WriteFile(targetPath, []byte(confContent), 0o600); err != nil {
-		return fmt.Errorf("failed to write rclone config: %w", err)
-	}
-
-	if err := config.SetConfigPath(targetPath); err != nil {
-		return fmt.Errorf("failed to set rclone config path: %w", err)
-	}
-	configfile.Install()
-	configPath = targetPath
+	memConfig.LoadFromString(confContent)
+	config.SetData(memConfig)
 
 	// Clear cached Fs instances so updated remotes and OAuth tokens take effect immediately.
 	cache.Clear()
 	return nil
+}
+
+// ClearConfig wipes in-memory config and clears rclone Fs caches.
+func ClearConfig() {
+	StopLocalServer()
+
+	initMu.Lock()
+	defer initMu.Unlock()
+
+	memConfig.Clear()
+	cache.Clear()
+	debug.FreeOSMemory()
+}
+
+// ExportConfig serializes the current in-memory rclone.conf (including any
+// refreshed OAuth tokens) so the host app can persist it back to Keychain.
+func ExportConfig() string {
+	out, err := memConfig.Serialize()
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// ConfigRevision returns the current revision of the in-memory config.
+func ConfigRevision() int64 {
+	return memConfig.Revision()
 }
 
 // RPC executes an rclone Remote Control (RC) method (e.g. "operations/list",
@@ -108,12 +142,7 @@ func RPC(method string, inputJSON string) (string, error) {
 		inputJSON = "{}"
 	}
 
-	initMu.Lock()
-	if !initialized {
-		rcbridge.Initialize()
-		initialized = true
-	}
-	initMu.Unlock()
+	Initialize()
 
 	out, status := rcbridge.RPC(method, inputJSON)
 	if status < 200 || status >= 300 {
@@ -157,9 +186,24 @@ func (e *Engine) ShutdownEngine() {
 	Finalize()
 }
 
-// LoadConfig loads the provided rclone.conf text into rclone.
+// LoadConfig loads the provided rclone.conf text into memory.
 func (e *Engine) LoadConfig(confContent string) error {
 	return SetConfig(confContent)
+}
+
+// WipeConfig clears the in-memory rclone configuration and stops the local server.
+func (e *Engine) WipeConfig() {
+	ClearConfig()
+}
+
+// ExportConfig returns the current in-memory rclone.conf text.
+func (e *Engine) ExportConfig() string {
+	return ExportConfig()
+}
+
+// ConfigRevision returns the current in-memory configuration revision counter.
+func (e *Engine) ConfigRevision() int64 {
+	return ConfigRevision()
 }
 
 // InvokeRPC invokes an rclone RC method and returns a structured RPCResult.
@@ -175,12 +219,7 @@ func (e *Engine) InvokeRPC(method string, inputJSON string) *RPCResult {
 		inputJSON = "{}"
 	}
 
-	initMu.Lock()
-	if !initialized {
-		rcbridge.Initialize()
-		initialized = true
-	}
-	initMu.Unlock()
+	Initialize()
 
 	out, status := rcbridge.RPC(method, inputJSON)
 	if status < 200 || status >= 300 {
@@ -209,7 +248,7 @@ func (e *Engine) StartServer(remoteName string, addr string) error {
 	return StartLocalServer(remoteName, addr)
 }
 
-// StopServer stops the loopback HTTP streaming server.
+// StopServer stops the loopback HTTP streaming server and frees streaming buffers.
 func (e *Engine) StopServer() {
 	StopLocalServer()
 }
@@ -217,6 +256,12 @@ func (e *Engine) StopServer() {
 // ServerAddr returns the bound loopback address (e.g. "127.0.0.1:51234") or "".
 func (e *Engine) ServerAddr() string {
 	return GetServerAddr()
+}
+
+// ServerToken returns the random per-session authentication token for the
+// loopback HTTP streaming server, or "" if the server is not running.
+func (e *Engine) ServerToken() string {
+	return GetServerToken()
 }
 
 // ServerRunning reports whether the local HTTP streaming server is active.

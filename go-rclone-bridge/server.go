@@ -1,7 +1,11 @@
 package librclone
 
 import (
+	"container/list"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,19 +23,157 @@ import (
 	"github.com/rclone/rclone/fs"
 )
 
+const (
+	// 512 KiB blocks coalesce AVPlayer's small range probes (e.g. bytes=0-1,
+	// moov header/footer reads, short seeks) into far fewer Drive API requests.
+	streamChunkSize       = 512 * 1024
+	maxChunkCacheBytes    = 12 * 1024 * 1024 // 12 MiB cap for iOS memory hygiene
+	maxCachedRangeRequest = 2 * 1024 * 1024  // Use chunk cache for ranges <= 2 MiB
+	copyBufferSize        = 64 * 1024
+)
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, copyBufferSize)
+		return &buf
+	},
+}
+
 type cachedObject struct {
 	obj       fs.Object
 	expiresAt time.Time
 }
 
+type chunkKey struct {
+	relPath    string
+	modUnix    int64
+	size       int64
+	chunkIndex int64
+}
+
+type chunkEntry struct {
+	key  chunkKey
+	data []byte
+}
+
+type inflightChunk struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+// lruChunkCache is a bounded in-memory LRU cache with singleflight deduplication
+// so concurrent range probes for the same block trigger only one upstream read.
+type lruChunkCache struct {
+	mu       sync.Mutex
+	maxBytes int64
+	curBytes int64
+	ll       *list.List
+	items    map[chunkKey]*list.Element
+	inflight map[chunkKey]*inflightChunk
+}
+
+func newLRUChunkCache(maxBytes int64) *lruChunkCache {
+	return &lruChunkCache{
+		maxBytes: maxBytes,
+		ll:       list.New(),
+		items:    make(map[chunkKey]*list.Element),
+		inflight: make(map[chunkKey]*inflightChunk),
+	}
+}
+
+func (c *lruChunkCache) getOrFetch(
+	ctx context.Context,
+	key chunkKey,
+	fetch func(context.Context) ([]byte, error),
+) ([]byte, error) {
+	c.mu.Lock()
+	if elem, ok := c.items[key]; ok {
+		c.ll.MoveToFront(elem)
+		data := elem.Value.(*chunkEntry).data
+		c.mu.Unlock()
+		return data, nil
+	}
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.data, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	call := &inflightChunk{done: make(chan struct{})}
+	c.inflight[key] = call
+	c.mu.Unlock()
+
+	data, err := fetch(ctx)
+
+	c.mu.Lock()
+	call.data = data
+	call.err = err
+	close(call.done)
+	delete(c.inflight, key)
+
+	if err == nil && len(data) > 0 && int64(len(data)) <= c.maxBytes {
+		c.putLocked(key, data)
+	}
+	c.mu.Unlock()
+
+	return data, err
+}
+
+func (c *lruChunkCache) putLocked(key chunkKey, data []byte) {
+	if elem, ok := c.items[key]; ok {
+		c.ll.MoveToFront(elem)
+		old := elem.Value.(*chunkEntry)
+		c.curBytes -= int64(len(old.data))
+		old.data = data
+		c.curBytes += int64(len(data))
+	} else {
+		elem := c.ll.PushFront(&chunkEntry{key: key, data: data})
+		c.items[key] = elem
+		c.curBytes += int64(len(data))
+	}
+
+	for c.curBytes > c.maxBytes && c.ll.Len() > 0 {
+		back := c.ll.Back()
+		if back == nil {
+			break
+		}
+		entry := c.ll.Remove(back).(*chunkEntry)
+		delete(c.items, entry.key)
+		c.curBytes -= int64(len(entry.data))
+		clear(entry.data)
+		entry.data = nil
+	}
+}
+
+func (c *lruChunkCache) purge() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for elem := c.ll.Front(); elem != nil; elem = elem.Next() {
+		entry := elem.Value.(*chunkEntry)
+		clear(entry.data)
+		entry.data = nil
+	}
+	c.ll.Init()
+	c.items = make(map[chunkKey]*list.Element)
+	c.curBytes = 0
+}
+
 type localStreamServer struct {
 	remoteName string
+	authToken  string
 	rcloneFs   fs.Fs
 	listener   net.Listener
 	httpServer *http.Server
 
-	objMu    sync.RWMutex
-	objCache map[string]cachedObject
+	objMu      sync.RWMutex
+	objCache   map[string]cachedObject
+	chunkCache *lruChunkCache
 }
 
 var (
@@ -38,11 +181,20 @@ var (
 	activeServer *localStreamServer
 )
 
+func generateSessionToken() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
 // StartLocalServer starts a local loopback-only HTTP streaming server serving
 // decrypted files from remoteName (e.g. "gdrive-crypt:" or "gdrive-crypt").
 //
-// Security invariant: addr MUST bind to 127.0.0.1 (e.g. "127.0.0.1:0" for an
-// ephemeral free port, or "127.0.0.1:18080"). Any non-loopback host is rejected.
+// Security invariants:
+// 1. addr MUST bind to 127.0.0.1 only. Any non-loopback host is rejected.
+// 2. Every request MUST present a per-session random 256-bit auth token.
 func StartLocalServer(remoteName string, addr string) error {
 	remoteName = strings.TrimSpace(remoteName)
 	if remoteName == "" {
@@ -57,10 +209,15 @@ func StartLocalServer(remoteName string, addr string) error {
 		return err
 	}
 
+	token, err := generateSessionToken()
+	if err != nil {
+		return fmt.Errorf("failed to generate session token: %w", err)
+	}
+
 	// Ensure rclone is initialized.
 	Initialize()
 
-	// Stop any existing server first so we never leak sockets.
+	// Stop any existing server first so we never leak sockets or cached plaintext.
 	StopLocalServer()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -78,14 +235,19 @@ func StartLocalServer(remoteName string, addr string) error {
 
 	srv := &localStreamServer{
 		remoteName: remoteName,
+		authToken:  token,
 		rcloneFs:   rcloneFs,
 		listener:   ln,
 		objCache:   make(map[string]cachedObject),
+		chunkCache: newLRUChunkCache(maxChunkCacheBytes),
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", srv.handleHealth)
-	mux.HandleFunc("/", srv.handleStream)
+	mux.HandleFunc("/health/", srv.handleHealth)
+	mux.HandleFunc("/s/", srv.handleStream)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	})
 
 	srv.httpServer = &http.Server{
 		Handler:           mux,
@@ -104,7 +266,8 @@ func StartLocalServer(remoteName string, addr string) error {
 	return nil
 }
 
-// StopLocalServer gracefully shuts down the active loopback HTTP server if running.
+// StopLocalServer gracefully shuts down the active loopback HTTP server and
+// wipes all in-memory decrypted chunk buffers.
 func StopLocalServer() {
 	serverMu.Lock()
 	srv := activeServer
@@ -119,6 +282,13 @@ func StopLocalServer() {
 	defer cancel()
 	_ = srv.httpServer.Shutdown(ctx)
 	_ = srv.listener.Close()
+
+	srv.chunkCache.purge()
+	srv.objMu.Lock()
+	srv.objCache = make(map[string]cachedObject)
+	srv.objMu.Unlock()
+
+	debug.FreeOSMemory()
 }
 
 // GetServerAddr returns the active loopback address (e.g. "127.0.0.1:54321"),
@@ -130,6 +300,16 @@ func GetServerAddr() string {
 		return ""
 	}
 	return activeServer.listener.Addr().String()
+}
+
+// GetServerToken returns the active session token, or "" if not running.
+func GetServerToken() string {
+	serverMu.Lock()
+	defer serverMu.Unlock()
+	if activeServer == nil {
+		return ""
+	}
+	return activeServer.authToken
 }
 
 // IsServerRunning returns true if the loopback server is currently active.
@@ -157,10 +337,27 @@ func normalizeLoopbackAddr(addr string) (string, error) {
 	return net.JoinHostPort("127.0.0.1", port), nil
 }
 
+func (s *localStreamServer) verifyToken(candidate string) bool {
+	if len(candidate) != len(s.authToken) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.authToken)) == 1
+}
+
 func (s *localStreamServer) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	token := strings.TrimPrefix(r.URL.Path, "/health/")
+	if !s.verifyToken(token) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprintf(w, `{"status":"ok","remote":%q,"addr":%q}`, s.remoteName, s.listener.Addr().String())
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
 
 func (s *localStreamServer) lookupObject(ctx context.Context, relPath string) (fs.Object, error) {
@@ -199,6 +396,19 @@ func (s *localStreamServer) lookupObject(ctx context.Context, relPath string) (f
 	return obj, nil
 }
 
+func sanitizeRelativePath(raw string) (string, bool) {
+	if raw == "" || strings.ContainsRune(raw, '\x00') || strings.ContainsRune(raw, '\\') {
+		return "", false
+	}
+	segments := strings.Split(raw, "/")
+	for _, seg := range segments {
+		if seg == ".." || seg == "." {
+			return "", false
+		}
+	}
+	return strings.TrimPrefix(raw, "/"), true
+}
+
 func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -206,14 +416,28 @@ func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	rawPath := r.URL.EscapedPath()
-	decodedPath, err := url.PathUnescape(rawPath)
-	if err != nil {
-		decodedPath = r.URL.Path
+	// Expected URL shape: /s/<token>/<percent-encoded relative path>
+	rawEscaped := strings.TrimPrefix(r.URL.EscapedPath(), "/s/")
+	slashIdx := strings.IndexByte(rawEscaped, '/')
+	if slashIdx <= 0 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
 	}
-	relPath := strings.TrimPrefix(decodedPath, "/")
-	if relPath == "" {
-		http.Error(w, "file path required", http.StatusBadRequest)
+	token := rawEscaped[:slashIdx]
+	if !s.verifyToken(token) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	encodedRelPath := rawEscaped[slashIdx+1:]
+	decodedPath, err := url.PathUnescape(encodedRelPath)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	relPath, ok := sanitizeRelativePath(decodedPath)
+	if !ok || relPath == "" {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
@@ -224,7 +448,7 @@ func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		http.Error(w, fmt.Sprintf("failed to open object: %v", err), http.StatusBadGateway)
+		http.Error(w, "upstream error", http.StatusBadGateway)
 		return
 	}
 
@@ -236,6 +460,7 @@ func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Last-Modified", modTime.UTC().Format(http.TimeFormat))
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	if r.Method == http.MethodHead {
 		if size >= 0 {
@@ -247,32 +472,39 @@ func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request)
 
 	rangeHeader := r.Header.Get("Range")
 	if rangeHeader != "" && size > 0 {
-		start, end, ok := parseSingleByteRange(rangeHeader, size)
-		if !ok {
+		start, end, valid := parseSingleByteRange(rangeHeader, size)
+		if !valid {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 			http.Error(w, "requested range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
 
+		contentLen := end - start + 1
+		if contentLen <= maxCachedRangeRequest {
+			s.serveCachedRange(ctx, w, obj, relPath, modTime.Unix(), size, start, end)
+			return
+		}
+
 		rc, err := obj.Open(ctx, &fs.RangeOption{Start: start, End: end})
 		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to open range stream: %v", err), http.StatusBadGateway)
+			http.Error(w, "upstream error", http.StatusBadGateway)
 			return
 		}
 		defer rc.Close()
 
-		contentLen := end - start + 1
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 		w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
 		w.WriteHeader(http.StatusPartialContent)
 
-		_, _ = io.CopyN(w, rc, contentLen)
+		bufPtr := copyBufPool.Get().(*[]byte)
+		defer copyBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(w, io.LimitReader(rc, contentLen), *bufPtr)
 		return
 	}
 
 	rc, err := obj.Open(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to open stream: %v", err), http.StatusBadGateway)
+		http.Error(w, "upstream error", http.StatusBadGateway)
 		return
 	}
 	defer rc.Close()
@@ -281,7 +513,102 @@ func (s *localStreamServer) handleStream(w http.ResponseWriter, r *http.Request)
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+	_, _ = io.CopyBuffer(w, rc, *bufPtr)
+}
+
+func (s *localStreamServer) serveCachedRange(
+	ctx context.Context,
+	w http.ResponseWriter,
+	obj fs.Object,
+	relPath string,
+	modUnix int64,
+	size int64,
+	start int64,
+	end int64,
+) {
+	firstChunk := start / streamChunkSize
+	lastChunk := end / streamChunkSize
+
+	// Pre-fetch the first chunk before writing headers so upstream errors can still
+	// return a proper HTTP 502 status instead of a truncated 206 response.
+	firstData, err := s.fetchChunk(ctx, obj, relPath, modUnix, size, firstChunk)
+	if err != nil {
+		http.Error(w, "upstream error", http.StatusBadGateway)
+		return
+	}
+
+	contentLen := end - start + 1
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
+	w.WriteHeader(http.StatusPartialContent)
+
+	for idx := firstChunk; idx <= lastChunk; idx++ {
+		var chunkData []byte
+		if idx == firstChunk {
+			chunkData = firstData
+		} else {
+			chunkData, err = s.fetchChunk(ctx, obj, relPath, modUnix, size, idx)
+			if err != nil {
+				return
+			}
+		}
+
+		chunkStart := idx * streamChunkSize
+		sliceStart := int64(0)
+		if start > chunkStart {
+			sliceStart = start - chunkStart
+		}
+		sliceEnd := int64(len(chunkData))
+		if end-chunkStart+1 < sliceEnd {
+			sliceEnd = end - chunkStart + 1
+		}
+		if sliceStart >= sliceEnd || sliceStart < 0 || sliceEnd > int64(len(chunkData)) {
+			return
+		}
+		if _, err := w.Write(chunkData[sliceStart:sliceEnd]); err != nil {
+			return
+		}
+	}
+}
+
+func (s *localStreamServer) fetchChunk(
+	ctx context.Context,
+	obj fs.Object,
+	relPath string,
+	modUnix int64,
+	size int64,
+	chunkIdx int64,
+) ([]byte, error) {
+	key := chunkKey{
+		relPath:    relPath,
+		modUnix:    modUnix,
+		size:       size,
+		chunkIndex: chunkIdx,
+	}
+
+	return s.chunkCache.getOrFetch(ctx, key, func(fetchCtx context.Context) ([]byte, error) {
+		chunkStart := chunkIdx * streamChunkSize
+		chunkEnd := chunkStart + streamChunkSize - 1
+		if chunkEnd >= size {
+			chunkEnd = size - 1
+		}
+		expectedLen := chunkEnd - chunkStart + 1
+
+		rc, err := obj.Open(fetchCtx, &fs.RangeOption{Start: chunkStart, End: chunkEnd})
+		if err != nil {
+			return nil, err
+		}
+		defer rc.Close()
+
+		data, err := io.ReadAll(io.LimitReader(rc, expectedLen))
+		if err != nil {
+			return nil, err
+		}
+		return data, nil
+	})
 }
 
 func detectContentType(ctx context.Context, obj fs.Object, relPath string) string {

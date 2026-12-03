@@ -14,3 +14,14 @@ Frameworks/Librclone.xcframework/
 # Go
 go-rclone-bridge/*.xcframework/
 go-rclone-bridge/third_party/
+
+# Secrets & local configs (never commit!)
+*.conf
+rclone.conf
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.cer
+*.key
+*.pem

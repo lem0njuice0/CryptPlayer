@@ -17,10 +17,33 @@ final class AudioPlayerManager: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
+    private var prefsCancellable: AnyCancellable?
     private weak var bridge: RcloneBridgeService?
 
     init() {
         setupRemoteCommandCenter()
+        setupAudioSessionObservers()
+        prefsCancellable = SecurityPreferences.shared.$hideLockScreenMetadata
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.updateNowPlayingInfo()
+                }
+            }
+    }
+
+    deinit {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+        }
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
     }
 
     func play(track: RemoteFile, in tracks: [RemoteFile], bridge: RcloneBridgeService) {
@@ -48,6 +71,13 @@ final class AudioPlayerManager: ObservableObject {
             player.play()
             isPlaying = true
         }
+        updateNowPlayingInfo()
+    }
+
+    func pause() {
+        guard let player, isPlaying else { return }
+        player.pause()
+        isPlaying = false
         updateNowPlayingInfo()
     }
 
@@ -79,9 +109,12 @@ final class AudioPlayerManager: ObservableObject {
         guard let player else { return }
         let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
-        currentTime = clamped
-        updateNowPlayingInfo()
+        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                self?.currentTime = clamped
+                self?.updateNowPlayingInfo()
+            }
+        }
     }
 
     func stop() {
@@ -94,6 +127,7 @@ final class AudioPlayerManager: ObservableObject {
         duration = 0
         isShowingFullPlayer = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: - Private
@@ -118,7 +152,9 @@ final class AudioPlayerManager: ObservableObject {
             self.currentTime = 0
             self.duration = 0
 
-            let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+            // Update UI at 1 Hz to reduce main-thread wakeups; do NOT hammer
+            // MPNowPlayingInfoCenter periodically (iOS extrapolates elapsed time).
+            let interval = CMTime(seconds: 1.0, preferredTimescale: 600)
             self.timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
                 Task { @MainActor in
                     guard let self else { return }
@@ -126,10 +162,12 @@ final class AudioPlayerManager: ObservableObject {
                     if secs.isFinite {
                         self.currentTime = secs
                     }
-                    if let itemDuration = self.player?.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0 {
+                    if let itemDuration = self.player?.currentItem?.duration.seconds,
+                       itemDuration.isFinite, itemDuration > 0,
+                       abs(self.duration - itemDuration) > 0.5 {
                         self.duration = itemDuration
+                        self.updateNowPlayingInfo()
                     }
-                    self.updateNowPlayingInfo()
                 }
             }
 
@@ -172,6 +210,55 @@ final class AudioPlayerManager: ObservableObject {
             try session.setActive(true)
         } catch {
             errorMessage = "オーディオセッションの初期化に失敗しました: \(error.localizedDescription)"
+        }
+    }
+
+    private func setupAudioSessionObservers() {
+        let nc = NotificationCenter.default
+
+        interruptionObserver = nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+
+            Task { @MainActor in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.pause()
+                case .ended:
+                    if let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt {
+                        let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+                        if options.contains(.shouldResume), self.player != nil {
+                            self.configureAudioSession()
+                            self.player?.play()
+                            self.isPlaying = true
+                            self.updateNowPlayingInfo()
+                        }
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        routeChangeObserver = nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
+                  reason == .oldDeviceUnavailable else { return }
+
+            Task { @MainActor in
+                self?.pause()
+            }
         }
     }
 
@@ -228,8 +315,9 @@ final class AudioPlayerManager: ObservableObject {
 
     private func updateNowPlayingInfo() {
         guard let track = currentTrack else { return }
+        let title = SecurityPreferences.shared.hideLockScreenMetadata ? "オーディオ再生中" : track.name
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track.name,
+            MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]

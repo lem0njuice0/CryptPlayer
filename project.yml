@@ -33,6 +33,7 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSFaceIDUsageDescription: "暗号化ドライブへのアクセスを保護するために Face ID を使用します。"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -49,6 +50,8 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
       - sdk: CoreFoundation.framework
+      - sdk: ImageIO.framework
+      - sdk: LocalAuthentication.framework
       - sdk: MediaPlayer.framework
       - sdk: PDFKit.framework
       - sdk: QuickLook.framework

@@ -1,3 +1,4 @@
+import ImageIO
 import PDFKit
 import QuickLook
 import SwiftUI
@@ -10,12 +11,17 @@ struct FilePreviewView: View {
 
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var imageData: Data?
+    @State private var decodedImage: UIImage?
     @State private var pdfDocument: PDFDocument?
     @State private var textContent: String?
     @State private var ephemeralFileURL: URL?
 
-    @State private var imageScale: CGFloat = 1.0
+    @State private var baseImageScale: CGFloat = 1.0
+    @State private var gestureImageScale: CGFloat = 1.0
+
+    private var currentImageScale: CGFloat {
+        max(1.0, min(baseImageScale * gestureImageScale, 5.0))
+    }
 
     var body: some View {
         NavigationStack {
@@ -69,7 +75,7 @@ struct FilePreviewView: View {
             // Always clean up any ephemeral preview file and in-memory buffers on exit.
             TempCacheManager.shared.removeFile(at: ephemeralFileURL)
             ephemeralFileURL = nil
-            imageData = nil
+            decodedImage = nil
             pdfDocument = nil
             textContent = nil
         }
@@ -79,21 +85,26 @@ struct FilePreviewView: View {
     private var contentView: some View {
         switch file.mediaKind {
         case .image:
-            if let imageData, let uiImage = UIImage(data: imageData) {
+            if let decodedImage {
                 ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                    Image(uiImage: uiImage)
+                    Image(uiImage: decodedImage)
                         .resizable()
                         .scaledToFit()
-                        .scaleEffect(imageScale)
+                        .scaleEffect(currentImageScale)
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { value in
-                                    imageScale = max(1.0, min(value, 5.0))
+                                    gestureImageScale = value
+                                }
+                                .onEnded { value in
+                                    baseImageScale = max(1.0, min(baseImageScale * value, 5.0))
+                                    gestureImageScale = 1.0
                                 }
                         )
                         .onTapGesture(count: 2) {
-                            withAnimation {
-                                imageScale = imageScale > 1.0 ? 1.0 : 2.5
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                baseImageScale = baseImageScale > 1.0 ? 1.0 : 2.5
+                                gestureImageScale = 1.0
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -138,34 +149,60 @@ struct FilePreviewView: View {
         errorMessage = nil
 
         do {
+            try validatePreviewSize(for: file)
             let streamURL = try await bridge.ensureStreamURL(for: file)
 
             switch file.mediaKind {
             case .image:
-                let data = try await TempCacheManager.shared.fetchPreviewData(from: streamURL)
-                self.imageData = data
+                let data = try await TempCacheManager.shared.fetchPreviewData(
+                    from: streamURL,
+                    maxBytes: TempCacheManager.PreviewLimit.imageBytes
+                )
+                let maxDimension = await MainActor.run {
+                    max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2.0
+                }
+                let image = await Task.detached(priority: .userInitiated) {
+                    Self.downsampleImage(data: data, maxPixelSize: maxDimension)
+                }.value
+                guard let image else {
+                    throw AppError.previewLoadFailed("画像のデコードに失敗しました。")
+                }
+                self.decodedImage = image
 
             case .pdf:
-                let data = try await TempCacheManager.shared.fetchPreviewData(from: streamURL)
-                guard let doc = PDFDocument(data: data) else {
+                let data = try await TempCacheManager.shared.fetchPreviewData(
+                    from: streamURL,
+                    maxBytes: TempCacheManager.PreviewLimit.pdfBytes
+                )
+                let doc = await Task.detached(priority: .userInitiated) {
+                    PDFDocument(data: data)
+                }.value
+                guard let doc else {
                     throw AppError.previewLoadFailed("PDF の解析に失敗しました。")
                 }
                 self.pdfDocument = doc
 
             case .text:
-                let data = try await TempCacheManager.shared.fetchPreviewData(from: streamURL)
-                if let utf8 = String(data: data, encoding: .utf8) {
-                    self.textContent = utf8
-                } else if let sjis = String(data: data, encoding: .shiftJIS) {
-                    self.textContent = sjis
-                } else {
-                    self.textContent = String(decoding: data, as: UTF8.self)
-                }
+                let data = try await TempCacheManager.shared.fetchPreviewData(
+                    from: streamURL,
+                    maxBytes: TempCacheManager.PreviewLimit.textBytes
+                )
+                let text = await Task.detached(priority: .userInitiated) { () -> String in
+                    if let utf8 = String(data: data, encoding: .utf8) {
+                        return utf8
+                    } else if let sjis = String(data: data, encoding: .shiftJIS) {
+                        return sjis
+                    } else {
+                        return String(decoding: data, as: UTF8.self)
+                    }
+                }.value
+                self.textContent = text
 
             default:
                 let tempURL = try await TempCacheManager.shared.downloadToEphemeralFile(
                     from: streamURL,
-                    fileName: file.name
+                    fileName: file.name,
+                    maxBytes: TempCacheManager.PreviewLimit.quickLookBytes
                 )
                 self.ephemeralFileURL = tempURL
             }
@@ -174,6 +211,38 @@ struct FilePreviewView: View {
         }
 
         isLoading = false
+    }
+
+    private func validatePreviewSize(for file: RemoteFile) throws {
+        guard file.size > 0 else { return }
+        let limit: Int64
+        switch file.mediaKind {
+        case .image: limit = TempCacheManager.PreviewLimit.imageBytes
+        case .pdf: limit = TempCacheManager.PreviewLimit.pdfBytes
+        case .text: limit = TempCacheManager.PreviewLimit.textBytes
+        default: limit = TempCacheManager.PreviewLimit.quickLookBytes
+        }
+        if file.size > limit {
+            let limitStr = ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)
+            throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
+        }
+    }
+
+    private nonisolated static func downsampleImage(data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let downsampleOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1024, Int(maxPixelSize))
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        return UIImage(data: data)
     }
 }
 

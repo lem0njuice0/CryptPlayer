@@ -10,6 +10,8 @@ struct VideoPlaybackItem: Identifiable {
 
 struct VideoPlayerView: View {
     let item: VideoPlaybackItem
+    @EnvironmentObject private var bridge: RcloneBridgeService
+    @EnvironmentObject private var securityPrefs: SecurityPreferences
     @Environment(\.dismiss) private var dismiss
 
     @State private var player: AVPlayer?
@@ -19,8 +21,11 @@ struct VideoPlayerView: View {
             Color.black.ignoresSafeArea()
 
             if let player {
-                AVPlayerControllerRepresentable(player: player)
-                    .ignoresSafeArea()
+                AVPlayerControllerRepresentable(
+                    player: player,
+                    updatesNowPlayingInfoCenter: !securityPrefs.hideLockScreenMetadata
+                )
+                .ignoresSafeArea()
             } else {
                 ProgressView("ストリームを準備中...")
                     .tint(.white)
@@ -41,6 +46,7 @@ struct VideoPlayerView: View {
             .padding(.trailing, 16)
         }
         .onAppear {
+            bridge.isVideoPlaying = true
             configureAudioSessionForVideo()
             let asset = AVURLAsset(url: item.streamURL)
             let playerItem = AVPlayerItem(asset: asset)
@@ -52,6 +58,7 @@ struct VideoPlayerView: View {
         .onDisappear {
             player?.pause()
             player = nil
+            bridge.isVideoPlaying = false
         }
     }
 
@@ -64,6 +71,7 @@ struct VideoPlayerView: View {
 
 private struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
     let player: AVPlayer
+    let updatesNowPlayingInfoCenter: Bool
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -72,13 +80,16 @@ private struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = false
-        controller.updatesNowPlayingInfoCenter = true
+        controller.updatesNowPlayingInfoCenter = updatesNowPlayingInfoCenter
         return controller
     }
 
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
         if uiViewController.player !== player {
             uiViewController.player = player
+        }
+        if uiViewController.updatesNowPlayingInfoCenter != updatesNowPlayingInfoCenter {
+            uiViewController.updatesNowPlayingInfoCenter = updatesNowPlayingInfoCenter
         }
     }
 }

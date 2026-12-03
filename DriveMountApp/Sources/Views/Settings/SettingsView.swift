@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
+    @EnvironmentObject private var lockManager: AppLockManager
+    @EnvironmentObject private var securityPrefs: SecurityPreferences
 
     @State private var configInputText: String = ""
     @State private var isShowingFileImporter: Bool = false
@@ -30,6 +32,7 @@ struct SettingsView: View {
                     if !bridge.remotes.isEmpty {
                         remoteSelectorCard
                     }
+                    securityCard
                     importCard
                     if bridge.hasConfig {
                         maintenanceCard
@@ -189,6 +192,60 @@ struct SettingsView: View {
         }
     }
 
+    private var securityCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("プライバシー・省電力", systemImage: "lock.shield.fill")
+                    .font(.headline)
+
+                Toggle(isOn: Binding(
+                    get: { securityPrefs.appLockEnabled },
+                    set: { newValue in
+                        Task {
+                            let ok = await lockManager.updateLockSetting(enabled: newValue)
+                            if !ok, let err = lockManager.authErrorMessage {
+                                showAlert(title: "ロック設定エラー", message: err)
+                            }
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Face ID / パスコードロック")
+                            .font(.subheadline.weight(.medium))
+                        Text("アプリ復帰時に生体認証またはパスコードを要求")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Divider()
+
+                Toggle(isOn: $securityPrefs.hideLockScreenMetadata) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ロック画面のファイル名を隠す")
+                            .font(.subheadline.weight(.medium))
+                        Text("コントロールセンターやロック画面に復号ファイル名を表示しない")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Divider()
+
+                Toggle(isOn: $securityPrefs.autoStopServerInBackground) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("バックグラウンド時にサーバー自動停止")
+                            .font(.subheadline.weight(.medium))
+                        Text("再生中でない場合は復号サーバーを停止しメモリ・電力を節約")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
     private var importCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
@@ -209,6 +266,8 @@ struct SettingsView: View {
 
                 TextEditor(text: $configInputText)
                     .font(.system(.caption, design: .monospaced))
+                    .autocorrectionDisabled(true)
+                    .textInputAutocapitalization(.never)
                     .frame(minHeight: 150)
                     .padding(8)
                     .scrollContentBackground(.hidden)

@@ -6,6 +6,8 @@ struct FileBrowserView: View {
 
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
+    @EnvironmentObject private var securityPrefs: SecurityPreferences
+    @Environment(\.dismiss) private var dismiss
 
     @State private var files: [RemoteFile] = []
     @State private var searchText: String = ""
@@ -73,7 +75,7 @@ struct FileBrowserView: View {
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
                 .refreshable {
-                    await loadDirectory()
+                    await loadDirectory(forceRefresh: true)
                 }
                 .safeAreaInset(edge: .bottom) {
                     if audioPlayer.currentTrack != nil {
@@ -110,12 +112,19 @@ struct FileBrowserView: View {
                 }
             }
         }
+        .onChange(of: bridge.selectedRemote?.name) { _ in
+            if !currentPath.isEmpty {
+                dismiss()
+            }
+        }
         .task(id: "\(bridge.selectedRemote?.name ?? "")|\(currentPath)") {
             guard bridge.hasConfig else { return }
-            await loadDirectory()
+            await loadDirectory(forceRefresh: false)
         }
         .fullScreenCover(item: $activeVideoItem) { item in
             VideoPlayerView(item: item)
+                .environmentObject(bridge)
+                .environmentObject(securityPrefs)
         }
         .sheet(item: $activePreviewFile) { file in
             FilePreviewView(file: file)
@@ -131,12 +140,12 @@ struct FileBrowserView: View {
         }
     }
 
-    private func loadDirectory() async {
+    private func loadDirectory(forceRefresh: Bool = false) async {
         guard bridge.hasConfig else { return }
         isLoading = true
         errorMessage = nil
         do {
-            let items = try await bridge.listDirectory(path: currentPath)
+            let items = try await bridge.listDirectory(path: currentPath, forceRefresh: forceRefresh)
             self.files = items
         } catch {
             self.errorMessage = error.localizedDescription
@@ -200,7 +209,7 @@ struct FileBrowserView: View {
 
                 if searchText.isEmpty {
                     Button("再読み込み") {
-                        Task { await loadDirectory() }
+                        Task { await loadDirectory(forceRefresh: true) }
                     }
                     .buttonStyle(.bordered)
                 }
@@ -228,7 +237,7 @@ struct FileBrowserView: View {
                 Button {
                     Task {
                         await bridge.handleSceneDidBecomeActive()
-                        await loadDirectory()
+                        await loadDirectory(forceRefresh: true)
                     }
                 } label: {
                     Label("再試行", systemImage: "arrow.clockwise")

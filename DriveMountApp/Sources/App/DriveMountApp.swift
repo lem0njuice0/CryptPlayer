@@ -4,32 +4,110 @@ import SwiftUI
 struct DriveMountApp: App {
     @StateObject private var bridge = RcloneBridgeService()
     @StateObject private var audioPlayer = AudioPlayerManager()
+    @StateObject private var lockManager = AppLockManager()
+    @StateObject private var securityPrefs = SecurityPreferences.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(bridge)
-                .environmentObject(audioPlayer)
-                .task {
-                    await bridge.bootstrap()
-                }
-                .onChange(of: scenePhase) { newPhase in
-                    switch newPhase {
-                    case .active:
-                        Task {
-                            await bridge.handleSceneDidBecomeActive()
+            ZStack {
+                ContentView()
+                    .environmentObject(bridge)
+                    .environmentObject(audioPlayer)
+                    .environmentObject(lockManager)
+                    .environmentObject(securityPrefs)
+                    .blur(radius: (lockManager.isLocked || lockManager.isPrivacyShieldVisible) ? 20 : 0)
+                    .allowsHitTesting(!lockManager.isLocked && !lockManager.isPrivacyShieldVisible)
+
+                if lockManager.isLocked || lockManager.isPrivacyShieldVisible {
+                    PrivacyLockOverlayView(
+                        isLocked: lockManager.isLocked,
+                        isAuthenticating: lockManager.isAuthenticating,
+                        errorMessage: lockManager.authErrorMessage,
+                        onUnlock: {
+                            Task { await lockManager.authenticate() }
                         }
-                    case .background:
-                        // Clear ephemeral preview cache when leaving the app,
-                        // while keeping the audio session & loopback server alive if playing.
-                        TempCacheManager.shared.purgeAll()
-                    case .inactive:
-                        break
-                    @unknown default:
-                        break
-                    }
+                    )
+                    .transition(.opacity)
                 }
+            }
+            .animation(.easeInOut(duration: 0.2), value: lockManager.isLocked)
+            .animation(.easeInOut(duration: 0.15), value: lockManager.isPrivacyShieldVisible)
+            .task {
+                await bridge.bootstrap()
+                if lockManager.isLocked {
+                    await lockManager.authenticate()
+                }
+            }
+            .onChange(of: scenePhase) { newPhase in
+                lockManager.handleScenePhaseChange(newPhase)
+
+                switch newPhase {
+                case .active:
+                    Task {
+                        await bridge.handleSceneDidBecomeActive()
+                    }
+                case .background:
+                    bridge.handleSceneDidEnterBackground(isAudioActive: audioPlayer.isPlaying)
+                case .inactive:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+}
+
+private struct PrivacyLockOverlayView: View {
+    let isLocked: Bool
+    let isAuthenticating: Bool
+    let errorMessage: String?
+    let onUnlock: () -> Void
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+
+            VStack(spacing: 20) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.blue)
+
+                Text("DriveMount")
+                    .font(.title2.weight(.bold))
+
+                if isLocked {
+                    Text("機密ファイルを保護するためロックされています")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    Button {
+                        onUnlock()
+                    } label: {
+                        if isAuthenticating {
+                            ProgressView()
+                                .frame(minWidth: 160)
+                        } else {
+                            Label("ロックを解除", systemImage: "faceid")
+                                .frame(minWidth: 160)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAuthenticating)
+                }
+            }
+            .padding(32)
         }
     }
 }
