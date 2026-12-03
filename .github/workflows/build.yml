@@ -53,15 +53,41 @@ jobs:
               cfile.unlink()
           print("Removed C/header files:", removed_c)
 
-          # 2. Route all darwin+cgo files away from ios, and enable darwin+!cgo files on ios.
+          # 2. In cpu/, cpu_darwin.go imports go-m1cpu (macOS IOKit CGO), so remove
+          #    cpu_darwin*.go and enable cpu_fallback.go on ios.
+          cpu_dir = root / "cpu"
+          if cpu_dir.exists():
+              for dfile in cpu_dir.glob("*darwin*.go"):
+                  dfile.unlink()
+              fallback = cpu_dir / "cpu_fallback.go"
+              if fallback.exists():
+                  fb_lines = []
+                  saw_gobuild = False
+                  for l in fallback.read_text(encoding="utf-8").splitlines():
+                      s = l.strip()
+                      if s.startswith("//go:build "):
+                          expr = s[len("//go:build "):].strip()
+                          fb_lines.append(f"//go:build ios || ({expr})")
+                          saw_gobuild = True
+                      elif s.startswith("// +build "):
+                          continue
+                      else:
+                          fb_lines.append(l)
+                  if not saw_gobuild:
+                      fb_lines.insert(0, "//go:build ios || (!darwin && !linux && !freebsd && !openbsd && !solaris && !windows)")
+                  fallback.write_text("\n".join(fb_lines) + "\n", encoding="utf-8")
+
+          # 3. Route remaining darwin+cgo files away from ios, and enable darwin+!cgo files on ios.
           patched_go = []
           for gofile in root.rglob("*.go"):
+              if gofile.parent == cpu_dir:
+                  continue
               text = gofile.read_text(encoding="utf-8")
               lines = text.splitlines()
               changed = False
               new_lines = []
 
-              has_cgo_import = 'import "C"' in text or "go-m1cpu" in text
+              has_cgo_import = 'import "C"' in text
               has_go_build = any(l.strip().startswith("//go:build ") for l in lines)
 
               for line in lines:
