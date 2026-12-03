@@ -26,14 +26,23 @@
 
 ```mermaid
 flowchart TB
-    Cloud["Multi-Cloud APIs<br/>(Google Drive / OneDrive / Dropbox / S3 / WebDAV / SMB / SFTP / ...)"]
-    Go["組み込み Librclone.xcframework (Go / rclone)<br/>• 完全インメモリ rclone.conf ストレージ<br/>• 512KiB LRU チャンクキャッシュ (上限 12MiB / 重複排除)<br/>• Go ヒープ上限 96MiB (iOS Jetsam 対策)"]
-    HTTP["127.0.0.1:&lt;ephemeral port&gt;<br/>/s/&lt;256-bit random token&gt;/...<br/>(ループバック固定・定数時間トークン認証)"]
-    UI["SwiftUI + ネイティブフレームワーク<br/>• AVPlayer (PiP / 倍速 / レジューム / バックグラウンド再生)<br/>• ImageIO ダウンサンプリング / PDFKit / QuickLook<br/>• iOS Keychain 暗号化ストア & Face ID ロック"]
+    Cloud["Multi-Cloud APIs (Google Drive / OneDrive / Dropbox / S3 / WebDAV / SMB / SFTP)"]
 
-    Cloud <-->|"HTTPS Range Request / Native Protocol"| Go
-    Go <-->|"HTTP 206 Partial Content"| HTTP
-    HTTP <-->|"URLSession (ephemeral)"| UI
+    subgraph Core["組み込み Librclone (Go / rclone)"]
+        MemConf["完全インメモリ rclone.conf"]
+        Cache["2MiB LRU チャンクキャッシュ & 非同期先読み"]
+    end
+
+    Loopback["127.0.0.1 ローカル HTTP サーバー (256-bit トークン認証)"]
+
+    subgraph App["ネイティブアプリ層"]
+        iOS["iOS (SwiftUI / AVPlayer / Keychain / Face ID)"]
+        Android["Android (Jetpack Compose / Media3 ExoPlayer / Keystore / FLAG_SECURE)"]
+    end
+
+    Cloud <-->|"HTTPS Range / Native Protocol"| Core
+    Core <-->|"HTTP 206 Partial Content"| Loopback
+    Loopback <-->|"ephemeral HTTP"| App
 ```
 
 ---
@@ -54,9 +63,9 @@ flowchart TB
 
 ## 省電力・低リソース設計
 
-- **512KiB インメモリ LRU チャンクキャッシュ（Singleflight 対応）**: `AVPlayer` が再生開始やシーク時に発行する細かな Range リクエストを 512KiB ブロックに統合。重複するクラウド API 通信と復号処理を劇的に削減し、シーク高速化とバッテリー節約を両立します（上限 12MiB・停止時にゼロクリア＆解放）。
+- **2MiB インメモリ LRU チャンクキャッシュ（非同期 2 チャンク先読み・Singleflight 対応）**: `AVPlayer` / `ExoPlayer` が再生開始やシーク時に発行する Range リクエストを 2MiB ブロックに統合し、裏で次の 2 チャンク（最大 4MiB）を先行取得。重複するクラウド API 通信と復号処理を削減しつつ、カクツキのない高速シークと省電力を両立します（上限 24MiB・停止時に解放）。
 - **バックグラウンド自動サーバー停止**: 音声・動画の再生中でない状態でバックグラウンドへ移行すると、ローカル復号サーバーとキャッシュを自動停止して待機電力をゼロにします（復帰時に自動再開）。
-- **Go ランタイム最適化**: `debug.SetMemoryLimit(96 MiB)` と `GOGC=50` により iOS のメモリ制限（Jetsam）を回避。
+- **Go ランタイム最適化**: `debug.SetMemoryLimit(128 MiB)` により iOS / Android のメモリ制限を回避しつつ滑らかなストリーミングを維持。
 - **インメモリ軽量サムネイル＆ダウンサンプリング**: 画像プレビュー・グリッドサムネイルは `ImageIO` で必要解像度に 1 回だけダウンサンプリング（同時取得 3 本制限・上限 24MiB・ディスク書き出しゼロ）。
 - **イベント駆動 Now Playing 更新**: 音声再生中の `MPNowPlayingInfoCenter` 更新を状態変化時のみに抑え、IPC オーバーヘッドを削減しています。
 
