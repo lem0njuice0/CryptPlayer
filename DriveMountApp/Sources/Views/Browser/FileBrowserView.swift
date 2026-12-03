@@ -23,6 +23,7 @@ struct FileBrowserView: View {
 
     @State private var activeVideoItem: VideoPlaybackItem?
     @State private var activePreviewFile: RemoteFile?
+    @State private var detailTargetFile: RemoteFile?
 
     // File management dialogs
     @State private var isShowingUploadPicker: Bool = false
@@ -280,8 +281,16 @@ struct FileBrowserView: View {
                 .environmentObject(securityPrefs)
         }
         .sheet(item: $activePreviewFile) { file in
-            FilePreviewView(file: file)
-                .environmentObject(bridge)
+            FilePreviewView(
+                file: file,
+                siblingImages: displayedFiles.filter { $0.mediaKind == .image }
+            )
+            .environmentObject(bridge)
+            .environmentObject(stateStore)
+        }
+        .sheet(item: $detailTargetFile) { file in
+            FileDetailSheet(file: file, remoteName: remoteName)
+                .environmentObject(stateStore)
         }
         .alert("エラー", isPresented: Binding(
             get: { errorMessage != nil && !files.isEmpty },
@@ -470,6 +479,12 @@ struct FileBrowserView: View {
     @ViewBuilder
     private func fileContextMenu(for file: RemoteFile) -> some View {
         let isFav = stateStore.isFavorite(remoteName: remoteName, path: file.path)
+        Button {
+            detailTargetFile = file
+        } label: {
+            Label("詳細情報", systemImage: "info.circle")
+        }
+
         Button {
             stateStore.toggleFavorite(remoteName: remoteName, file: file)
         } label: {

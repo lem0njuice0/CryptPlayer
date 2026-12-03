@@ -80,8 +80,12 @@ struct FavoritesView: View {
                 .environmentObject(securityPrefs)
         }
         .sheet(item: $activePreviewFile) { file in
-            FilePreviewView(file: file)
-                .environmentObject(bridge)
+            FilePreviewView(
+                file: file,
+                siblingImages: currentRemoteFavorites.map { $0.toRemoteFile() }.filter { $0.mediaKind == .image }
+            )
+            .environmentObject(bridge)
+            .environmentObject(stateStore)
         }
         .alert("エラー", isPresented: Binding(
             get: { errorMessage != nil },

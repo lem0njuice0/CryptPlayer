@@ -15,10 +15,25 @@ import (
 	"sync"
 	"time"
 
-	// Register required backends (Google Drive, crypt, alias).
+	// Register pure-Go cloud & virtual backends (Google Drive, OneDrive, Dropbox,
+	// S3/R2/B2, WebDAV, SMB, SFTP, pCloud, Box, MEGA, plus crypt/alias/union/combine/chunker/compress).
 	_ "github.com/rclone/rclone/backend/alias"
+	_ "github.com/rclone/rclone/backend/b2"
+	_ "github.com/rclone/rclone/backend/box"
+	_ "github.com/rclone/rclone/backend/chunker"
+	_ "github.com/rclone/rclone/backend/combine"
+	_ "github.com/rclone/rclone/backend/compress"
 	_ "github.com/rclone/rclone/backend/crypt"
 	_ "github.com/rclone/rclone/backend/drive"
+	_ "github.com/rclone/rclone/backend/dropbox"
+	_ "github.com/rclone/rclone/backend/mega"
+	_ "github.com/rclone/rclone/backend/onedrive"
+	_ "github.com/rclone/rclone/backend/pcloud"
+	_ "github.com/rclone/rclone/backend/s3"
+	_ "github.com/rclone/rclone/backend/sftp"
+	_ "github.com/rclone/rclone/backend/smb"
+	_ "github.com/rclone/rclone/backend/union"
+	_ "github.com/rclone/rclone/backend/webdav"
 
 	// Register core RC endpoints (operations/list, operations/stat, sync/*, config/*).
 	_ "github.com/rclone/rclone/fs/config"
