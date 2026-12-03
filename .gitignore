@@ -15,6 +15,15 @@ Frameworks/Librclone.xcframework/
 go-rclone-bridge/*.xcframework/
 go-rclone-bridge/third_party/
 
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/app/libs/*.aar
+android/app/libs/*.jar
+android/local.properties
+android/*.apk
+
 # Secrets & local configs (never commit!)
 *.conf
 rclone.conf

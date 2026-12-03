@@ -4,8 +4,8 @@
   <p><strong>iPhone 単体で完結する、高セキュリティ・省電力・マルチクラウド対応 <code>rclone crypt</code> メディアプレイヤー＆ファイルマネージャー</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-blue?style=flat-square&logo=apple" alt="iOS 16.0+" />
-    <img src="https://img.shields.io/badge/UI-SwiftUI-007AFF?style=flat-square&logo=swift" alt="SwiftUI" />
+    <img src="https://img.shields.io/badge/iOS-16.0%2B-blue?style=flat-square&logo=apple" alt="iOS 16.0+" />
+    <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android" alt="Android 8.0+" />
     <img src="https://img.shields.io/badge/Engine-Go%20%2F%20rclone-00ADD8?style=flat-square&logo=go" alt="Go rclone" />
     <img src="https://img.shields.io/badge/Security-Zero--Disk%20Config-10B981?style=flat-square" alt="Zero-Disk Config" />
     <img src="https://img.shields.io/badge/Build-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions" alt="GitHub Actions" />
@@ -96,15 +96,19 @@ flowchart TB
 
 ---
 
-## ビルド＆インストール方法（macOS 不要）
+## ビルド＆インストール方法（macOS / Android Studio 不要）
 
-GitHub Actions を使ってクラウド上で未署名 IPA を自動ビルドできます。
+GitHub Actions を使ってクラウド上で iOS IPA と Android APK の両方を自動ビルドできます。
 
-1. このリポジトリを Fork または Push します。
-2. GitHub の **Actions** タブから **`Build CryptPlayer iOS IPA`** ワークフローを実行します（`main` へのプッシュで自動実行、または `Run workflow` で手動実行）。
-   - **`build-librclone`**: `macos-latest` 上で Go + `gomobile bind` を実行し、`Librclone.xcframework`（`ios/arm64`, `iossimulator/arm64`）をビルド。
-   - **`build-ipa`**: XcodeGen (`project.yml`) で Xcode プロジェクトを生成し、`CODE_SIGNING_ALLOWED=NO` で Release ビルド後、`CryptPlayer-unsigned.ipa` を Artifact として出力。
-3. 完了後、Artifacts から **`CryptPlayer-unsigned-ipa`** をダウンロードし、**AltStore / SideStore / Sideloadly / TrollStore** 等で iPhone へインストールしてください。
+### iOS (`Build CryptPlayer iOS IPA`)
+1. GitHub の **Actions** タブから **`Build CryptPlayer iOS IPA`** ワークフローを実行します。
+2. 完了後、Artifacts から **`CryptPlayer-unsigned-ipa`** をダウンロードし、**AltStore / SideStore / Sideloadly / TrollStore** 等で iPhone へインストールしてください。
+
+### Android (`Build CryptPlayer Android APK`)
+1. GitHub の **Actions** タブから **`Build CryptPlayer Android APK`** ワークフローを実行します。
+   - `ubuntu-latest` 上で Go + `gomobile bind` により `librclone.aar` (`arm64-v8a`) を生成し、Media3 (ExoPlayer) + Jetpack Compose アプリをビルドします。
+2. 完了後、Artifacts から **`CryptPlayer-android-apk`**（`CryptPlayer-android.apk`）をダウンロードし、そのまま Android 端末にインストールしてください。
+   - Android 版は Media3 (ExoPlayer) 採用により **MKV / WebM / FLAC / OGG / Opus** もネイティブ再生に対応し、`FLAG_SECURE` と Android Keystore (`EncryptedSharedPreferences`) で保護されます。
 
 ---
 
