@@ -29,60 +29,118 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           "$(go env GOPATH)/bin/gomobile" init
 
-      - name: Prepare Go module dependencies
+      - name: Download Go modules and patch gopsutil/v3 for iOS
         working-directory: go-rclone-bridge
         run: |
           go mod tidy
-          go get golang.org/x/mobile/bind@latest
-
-      - name: Patch gopsutil/v3 for iOS (disable macOS libproc.h cgo on ios)
-        working-directory: go-rclone-bridge
-        run: |
           GOPSUTIL_DIR="$(go list -m -f '{{.Dir}}' github.com/shirou/gopsutil/v3)"
           rm -rf third_party/gopsutil
           mkdir -p third_party
           cp -R "$GOPSUTIL_DIR" third_party/gopsutil
           chmod -R u+w third_party/gopsutil
+
           python3 - <<'PY'
           import pathlib
+          import re
 
           root = pathlib.Path("third_party/gopsutil")
-          patched = []
-          for path in root.rglob("*.go"):
-              text = path.read_text(encoding="utf-8")
-              orig = text
-              text = text.replace("//go:build darwin && cgo", "//go:build darwin && cgo && !ios")
-              text = text.replace("//go:build darwin && !cgo", "//go:build darwin && (!cgo || ios)")
-              text = text.replace("// +build darwin,cgo", "// +build darwin,cgo,!ios")
-              text = text.replace("// +build darwin,!cgo", "// +build darwin,!cgo darwin,ios")
-              if text != orig:
-                  path.write_text(text, encoding="utf-8")
-                  patched.append(str(path))
-          print("Patched files:", patched)
-          PY
-          go mod edit -replace github.com/shirou/gopsutil/v3=./third_party/gopsutil
 
-      - name: Build Librclone.xcframework (ios + iossimulator)
+          # 1. Remove macOS-only C/header files (e.g. host/smc_darwin.c, host/smc_darwin.h)
+          #    that fail when cgo files are disabled on GOOS=ios.
+          removed_c = []
+          for cfile in list(root.rglob("*.c")) + list(root.rglob("*.h")):
+              removed_c.append(str(cfile))
+              cfile.unlink()
+          print("Removed C/header files:", removed_c)
+
+          # 2. Route all darwin+cgo files away from ios, and enable darwin+!cgo files on ios.
+          patched_go = []
+          for gofile in root.rglob("*.go"):
+              text = gofile.read_text(encoding="utf-8")
+              lines = text.splitlines()
+              changed = False
+              new_lines = []
+
+              has_cgo_import = 'import "C"' in text or "go-m1cpu" in text
+              has_go_build = any(l.strip().startswith("//go:build ") for l in lines)
+
+              for line in lines:
+                  stripped = line.strip()
+                  if stripped.startswith("//go:build "):
+                      expr = stripped[len("//go:build "):].strip()
+                      if "darwin" in expr and "!cgo" in expr:
+                          expr = expr.replace("!cgo", "(!cgo || ios)")
+                          line = f"//go:build {expr}"
+                          changed = True
+                      elif ("darwin" in expr and "cgo" in expr) or has_cgo_import:
+                          if "!ios" not in expr:
+                              line = f"//go:build ({expr}) && !ios"
+                              changed = True
+                  elif stripped.startswith("// +build "):
+                      if has_go_build and ("darwin" in stripped or has_cgo_import):
+                          changed = True
+                          continue
+                      elif not has_go_build:
+                          if "darwin,!cgo" in stripped:
+                              line = stripped.replace("darwin,!cgo", "darwin,!cgo darwin,ios")
+                              changed = True
+                          elif "darwin,cgo" in stripped and "!ios" not in stripped:
+                              line = stripped.replace("darwin,cgo", "darwin,cgo,!ios")
+                              changed = True
+                  new_lines.append(line)
+
+              # Safety net: if a darwin file imports "C" or go-m1cpu without an explicit //go:build line
+              if has_cgo_import and not any(l.strip().startswith("//go:build ") for l in new_lines):
+                  new_lines.insert(0, "//go:build !ios")
+                  new_lines.insert(1, "")
+                  changed = True
+
+              if changed:
+                  gofile.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+                  patched_go.append(str(gofile))
+
+          print("Patched Go files:", patched_go)
+          PY
+
+          go mod edit -replace github.com/shirou/gopsutil/v3=./third_party/gopsutil
+          go mod tidy
+          go get golang.org/x/mobile/bind@latest
+
+      - name: Pre-verify gopsutil and bridge compile for iOS SDK
         working-directory: go-rclone-bridge
         run: |
+          IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          IOS_CLANG="$(xcrun --sdk iphoneos --find clang)"
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \
+            CC="$IOS_CLANG" \
+            CGO_CFLAGS="-isysroot $IOS_SDK -arch arm64 -miphoneos-version-min=16.0" \
+            CGO_LDFLAGS="-isysroot $IOS_SDK -arch arm64 -miphoneos-version-min=16.0" \
+            go build ./third_party/gopsutil/host ./third_party/gopsutil/cpu ./third_party/gopsutil/mem
+
+      - name: Build Librclone.xcframework (ios/arm64 + iossimulator/arm64)
+        working-directory: go-rclone-bridge
+        run: |
+          rm -rf ../Frameworks/Librclone.xcframework
           mkdir -p ../Frameworks
           gomobile bind \
-            -target=ios,iossimulator \
+            -v \
+            -target=ios/arm64,iossimulator/arm64 \
             -iosversion=16.0 \
             -o ../Frameworks/Librclone.xcframework \
             -ldflags="-s -w" \
             .
 
-      - name: Verify XCFramework structure
+      - name: Verify XCFramework and archive
         run: |
-          ls -la Frameworks/Librclone.xcframework
-          find Frameworks/Librclone.xcframework -maxdepth 3
+          find Frameworks/Librclone.xcframework -maxdepth 4
+          cat Frameworks/Librclone.xcframework/ios-arm64/Librclone.framework/Headers/Librclone.objc.h
+          tar -czf Frameworks/Librclone.xcframework.tar.gz -C Frameworks Librclone.xcframework
 
-      - name: Upload Librclone.xcframework artifact
+      - name: Upload Librclone.xcframework archive
         uses: actions/upload-artifact@v4
         with:
           name: Librclone-xcframework
-          path: Frameworks/Librclone.xcframework
+          path: Frameworks/Librclone.xcframework.tar.gz
           retention-days: 14
 
   build-ipa:
@@ -93,11 +151,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download Librclone.xcframework
+      - name: Download and extract Librclone.xcframework
         uses: actions/download-artifact@v4
         with:
           name: Librclone-xcframework
-          path: Frameworks/Librclone.xcframework
+          path: Frameworks
+
+      - name: Unpack Librclone.xcframework
+        run: |
+          tar -xzf Frameworks/Librclone.xcframework.tar.gz -C Frameworks
+          rm -f Frameworks/Librclone.xcframework.tar.gz
+          ls -la Frameworks/Librclone.xcframework
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -112,7 +176,7 @@ jobs:
             -scheme DriveMountApp \
             -configuration Release \
             -sdk iphoneos \
-            -arch arm64 \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \

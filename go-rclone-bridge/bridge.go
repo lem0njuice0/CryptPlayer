@@ -11,11 +11,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	// Register required backends (Google Drive, crypt, alias, local).
+	// Register required backends (Google Drive, crypt, alias).
 	_ "github.com/rclone/rclone/backend/alias"
 	_ "github.com/rclone/rclone/backend/crypt"
 	_ "github.com/rclone/rclone/backend/drive"
-	_ "github.com/rclone/rclone/backend/local"
 
 	// Register core RC endpoints (operations/list, operations/stat, sync/*, config/*).
 	_ "github.com/rclone/rclone/fs/config"
@@ -129,51 +128,98 @@ func RPC(method string, inputJSON string) (string, error) {
 	return out, nil
 }
 
+// RPCResult wraps the JSON output, HTTP-style status code, and error message
+// as a pointer-returnable struct so gomobile generates a clean Swift signature
+// without Objective-C `ret0_` out-pointers.
+type RPCResult struct {
+	Output       string
+	ErrorMessage string
+	Status       int
+}
+
 // Engine is an Objective-C/Swift-friendly object facade exposing all bridge
-// operations as methods so Swift automatically bridges Go errors to `throws`.
+// operations with collision-free Objective-C selector names.
 type Engine struct{}
 
-// NewEngine returns a new Engine facade instance.
+// NewEngine returns a new Engine facade instance and initializes rclone.
 func NewEngine() *Engine {
+	Initialize()
 	return &Engine{}
 }
 
-// Initialize initializes the embedded rclone engine.
-func (e *Engine) Initialize() {
+// BootEngine initializes the embedded rclone engine.
+func (e *Engine) BootEngine() {
 	Initialize()
 }
 
-// Shutdown finalizes the embedded rclone engine and stops the local server.
-func (e *Engine) Shutdown() {
+// ShutdownEngine finalizes the embedded rclone engine and stops the local server.
+func (e *Engine) ShutdownEngine() {
 	Finalize()
 }
 
-// SetConfig loads the provided rclone.conf text into rclone.
-func (e *Engine) SetConfig(confContent string) error {
+// LoadConfig loads the provided rclone.conf text into rclone.
+func (e *Engine) LoadConfig(confContent string) error {
 	return SetConfig(confContent)
 }
 
-// CallRPC invokes an rclone RC method and returns its JSON string result.
-func (e *Engine) CallRPC(method string, inputJSON string) (string, error) {
-	return RPC(method, inputJSON)
+// InvokeRPC invokes an rclone RC method and returns a structured RPCResult.
+func (e *Engine) InvokeRPC(method string, inputJSON string) *RPCResult {
+	if method == "" {
+		return &RPCResult{
+			Output:       "",
+			ErrorMessage: "RPC method must not be empty",
+			Status:       400,
+		}
+	}
+	if inputJSON == "" {
+		inputJSON = "{}"
+	}
+
+	initMu.Lock()
+	if !initialized {
+		rcbridge.Initialize()
+		initialized = true
+	}
+	initMu.Unlock()
+
+	out, status := rcbridge.RPC(method, inputJSON)
+	if status < 200 || status >= 300 {
+		var rcErr struct {
+			Error string `json:"error"`
+		}
+		errMsg := out
+		if json.Unmarshal([]byte(out), &rcErr) == nil && rcErr.Error != "" {
+			errMsg = rcErr.Error
+		}
+		return &RPCResult{
+			Output:       out,
+			ErrorMessage: fmt.Sprintf("rclone RPC %s failed (status %d): %s", method, status, errMsg),
+			Status:       status,
+		}
+	}
+	return &RPCResult{
+		Output:       out,
+		ErrorMessage: "",
+		Status:       status,
+	}
 }
 
-// StartLocalServer starts the loopback-only HTTP streaming server for remoteName.
-func (e *Engine) StartLocalServer(remoteName string, addr string) error {
+// StartServer starts the loopback-only HTTP streaming server for remoteName.
+func (e *Engine) StartServer(remoteName string, addr string) error {
 	return StartLocalServer(remoteName, addr)
 }
 
-// StopLocalServer stops the loopback HTTP streaming server.
-func (e *Engine) StopLocalServer() {
+// StopServer stops the loopback HTTP streaming server.
+func (e *Engine) StopServer() {
 	StopLocalServer()
 }
 
-// GetServerAddr returns the bound loopback address (e.g. "127.0.0.1:51234") or "".
-func (e *Engine) GetServerAddr() string {
+// ServerAddr returns the bound loopback address (e.g. "127.0.0.1:51234") or "".
+func (e *Engine) ServerAddr() string {
 	return GetServerAddr()
 }
 
-// IsServerRunning reports whether the local HTTP streaming server is active.
-func (e *Engine) IsServerRunning() bool {
+// ServerRunning reports whether the local HTTP streaming server is active.
+func (e *Engine) ServerRunning() bool {
 	return IsServerRunning()
 }

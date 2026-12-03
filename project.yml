@@ -29,11 +29,14 @@ targets:
         link: true
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
+      - sdk: CoreFoundation.framework
       - sdk: MediaPlayer.framework
       - sdk: PDFKit.framework
       - sdk: QuickLook.framework
       - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: libresolv.tbd
     settings:
       base:
         PRODUCT_NAME: DriveMountApp

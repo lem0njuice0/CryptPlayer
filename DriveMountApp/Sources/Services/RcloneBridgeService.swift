@@ -39,22 +39,23 @@ final class RcloneBridgeService: ObservableObject {
     private let engine: LibrcloneEngine? = LibrcloneNewEngine()
     #endif
 
+    private static let pathSegmentAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/+;")
+        return allowed
+    }()
+
     init() {
         #if canImport(Librclone)
-        engine?.initialize()
-        #endif
-    }
-
-    deinit {
-        #if canImport(Librclone)
-        engine?.shutdown()
+        engine?.bootEngine()
         #endif
     }
 
     func bootstrap() async {
         TempCacheManager.shared.purgeAll()
         do {
-            guard let savedConfig = try keychain.loadRcloneConfig(), !savedConfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let savedConfig = try keychain.loadRcloneConfig(),
+                  !savedConfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 hasConfig = false
                 remotes = []
                 selectedRemote = nil
@@ -121,7 +122,7 @@ final class RcloneBridgeService: ObservableObject {
 
     func stopServer() {
         #if canImport(Librclone)
-        engine?.stopLocalServer()
+        engine?.stopServer()
         #endif
         serverAddress = ""
         serverState = .stopped
@@ -168,7 +169,7 @@ final class RcloneBridgeService: ObservableObject {
         let encodedSegments = normalizedPath
             .split(separator: "/", omittingEmptySubsequences: false)
             .map { segment -> String in
-                String(segment).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(segment)
+                String(segment).addingPercentEncoding(withAllowedCharacters: Self.pathSegmentAllowed) ?? String(segment)
             }
             .joined(separator: "/")
 
@@ -219,7 +220,7 @@ final class RcloneBridgeService: ObservableObject {
         #if canImport(Librclone)
         guard let engine else { throw AppError.engineUnavailable }
         try await Task.detached(priority: .userInitiated) {
-            try engine.setConfig(content)
+            try engine.loadConfig(content)
         }.value
         #else
         throw AppError.engineUnavailable
@@ -229,13 +230,16 @@ final class RcloneBridgeService: ObservableObject {
     private func callRPC(method: String, inputJSON: String) async throws -> String {
         #if canImport(Librclone)
         guard let engine else { throw AppError.engineUnavailable }
-        do {
-            return try await Task.detached(priority: .userInitiated) {
-                try engine.callRPC(method, inputJSON: inputJSON)
-            }.value
-        } catch {
-            throw AppError.rpcFailed(error.localizedDescription)
-        }
+        return try await Task.detached(priority: .userInitiated) { () throws -> String in
+            guard let res = engine.invokeRPC(method, inputJSON: inputJSON) else {
+                throw AppError.rpcFailed("RPC 応答が空でした。")
+            }
+            if res.status < 200 || res.status >= 300 || !res.errorMessage.isEmpty {
+                let message = res.errorMessage.isEmpty ? "status \(res.status)" : res.errorMessage
+                throw AppError.rpcFailed(message)
+            }
+            return res.output
+        }.value
         #else
         throw AppError.engineUnavailable
         #endif
@@ -251,8 +255,8 @@ final class RcloneBridgeService: ObservableObject {
         do {
             let remoteSpec = remote.remoteSpec
             let boundAddr = try await Task.detached(priority: .userInitiated) { () throws -> String in
-                try engine.startLocalServer(remoteSpec, addr: "127.0.0.1:0")
-                return engine.getServerAddr()
+                try engine.startServer(remoteSpec, addr: "127.0.0.1:0")
+                return engine.serverAddr()
             }.value
 
             guard !boundAddr.isEmpty else {

@@ -23,12 +23,6 @@ final class AudioPlayerManager: ObservableObject {
         setupRemoteCommandCenter()
     }
 
-    deinit {
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-        }
-    }
-
     func play(track: RemoteFile, in tracks: [RemoteFile], bridge: RcloneBridgeService) {
         self.bridge = bridge
         let audioQueue = tracks.filter { $0.mediaKind == .audio }
