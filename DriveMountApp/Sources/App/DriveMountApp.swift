@@ -78,7 +78,7 @@ private struct PrivacyLockOverlayView: View {
                     .font(.system(size: 56))
                     .foregroundStyle(.blue)
 
-                Text("DriveMount")
+                Text("CryptPlayer")
                     .font(.title2.weight(.bold))
 
                 if isLocked {

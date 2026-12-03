@@ -4,7 +4,7 @@ import Security
 final class KeychainManager {
     static let shared = KeychainManager()
 
-    private let service = "com.drivemountapp.ios.keychain"
+    private let service = "com.cryptplayer.ios.keychain"
     private let configAccount = "rclone_config_content"
     private let selectedRemoteAccount = "selected_remote_name"
 

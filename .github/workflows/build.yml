@@ -1,4 +1,4 @@
-name: Build DriveMountApp iOS IPA
+name: Build CryptPlayer iOS IPA
 
 on:
   push:
@@ -198,8 +198,8 @@ jobs:
       - name: Build Release .app (unsigned, arm64)
         run: |
           xcodebuild \
-            -project DriveMountApp.xcodeproj \
-            -scheme DriveMountApp \
+            -project CryptPlayer.xcodeproj \
+            -scheme CryptPlayer \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
@@ -212,22 +212,22 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DriveMountApp.app"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/CryptPlayer.app"
           if [ ! -d "$APP_PATH" ]; then
-            echo "Error: DriveMountApp.app not found at $APP_PATH"
+            echo "Error: CryptPlayer.app not found at $APP_PATH"
             exit 1
           fi
           plutil -p "$APP_PATH/Info.plist"
-          rm -rf build/Payload build/DriveMountApp-unsigned.ipa
+          rm -rf build/Payload build/CryptPlayer-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           cd build
-          zip -qry DriveMountApp-unsigned.ipa Payload
-          ls -lh DriveMountApp-unsigned.ipa
+          zip -qry CryptPlayer-unsigned.ipa Payload
+          ls -lh CryptPlayer-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DriveMountApp-unsigned-ipa
-          path: build/DriveMountApp-unsigned.ipa
+          name: CryptPlayer-unsigned-ipa
+          path: build/CryptPlayer-unsigned.ipa
           retention-days: 30

@@ -15,7 +15,7 @@ final class TempCacheManager {
 
     private init() {
         self.cacheDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DriveMountPreviewCache", isDirectory: true)
+            .appendingPathComponent("CryptPlayerPreviewCache", isDirectory: true)
 
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil

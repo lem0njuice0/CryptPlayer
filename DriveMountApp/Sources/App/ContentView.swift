@@ -16,7 +16,7 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
                 NavigationStack {
-                    FileBrowserView(currentPath: "", title: bridge.selectedRemote?.name ?? "DriveMount")
+                    FileBrowserView(currentPath: "", title: bridge.selectedRemote?.name ?? "CryptPlayer")
                 }
                 .tabItem {
                     Label("ファイル", systemImage: "folder.fill")

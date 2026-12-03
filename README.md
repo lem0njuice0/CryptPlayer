@@ -1,4 +1,4 @@
-# DriveMountApp
+# CryptPlayer
 
 iPhone 単体から Google Drive API に直接接続し、`rclone crypt` 形式で暗号化されたファイルをリアルタイム復号・ストリーミング再生できる SwiftUI iOS アプリです。
 
@@ -21,10 +21,10 @@ iPhone 単体から Google Drive API に直接接続し、`rclone crypt` 形式�
 ## GitHub Actions でのビルド方法（macOS 不要）
 
 1. このリポジトリを GitHub にプッシュします。
-2. GitHub の **Actions** タブから `Build DriveMountApp iOS IPA` ワークフローが自動実行（または手動 `workflow_dispatch` 実行）されます。
-   - **`build-librclone`**: `macos-latest` 上で Go 1.23 + `gomobile bind` を実行し、`Librclone.xcframework` (`ios` / `iossimulator`) をビルド。
-   - **`build-ipa`**: XcodeGen (`project.yml`) でプロジェクトを生成し、`CODE_SIGNING_ALLOWED=NO` で Release ビルド後、未署名 IPA (`DriveMountApp-unsigned.ipa`) を Artifact として出力。
-3. 完了後、Artifacts から `DriveMountApp-unsigned-ipa` をダウンロードし、AltStore / SideStore / Sideloadly / TrollStore 等でサイドロードしてください。
+2. GitHub の **Actions** タブから `Build CryptPlayer iOS IPA` ワークフローが自動実行（または手動 `workflow_dispatch` 実行）されます。
+   - **`build-librclone`**: `macos-latest` 上で Go + `gomobile bind` を実行し、`Librclone.xcframework` (`ios` / `iossimulator`) をビルド。
+   - **`build-ipa`**: XcodeGen (`project.yml`) でプロジェクトを生成し、`CODE_SIGNING_ALLOWED=NO` で Release ビルド後、未署名 IPA (`CryptPlayer-unsigned.ipa`) を Artifact として出力。
+3. 完了後、Artifacts から `CryptPlayer-unsigned-ipa` をダウンロードし、AltStore / SideStore / Sideloadly / TrollStore 等でサイドロードしてください。
 
 ## 使い方
 
