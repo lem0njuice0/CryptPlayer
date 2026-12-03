@@ -25,24 +25,17 @@
 ## アーキテクチャ
 
 ```mermaid
-flowchart TB
-    Cloud["Multi-Cloud APIs (Google Drive / OneDrive / Dropbox / S3 / WebDAV / SMB / SFTP)"]
+flowchart TD
+    Cloud["クラウドストレージ (Google Drive / OneDrive / Dropbox / S3 / WebDAV / SMB / SFTP)"]
+    Core["組み込み Go / rclone エンジン (完全インメモリ設定 / 2MiB LRU チャンクキャッシュ)"]
+    Local["ローカル HTTP サーバー (127.0.0.1 固定 / 256-bit トークン認証)"]
+    iOS["iOS アプリ (SwiftUI / AVPlayer / Keychain / Face ID)"]
+    Android["Android アプリ (Jetpack Compose / Media3 ExoPlayer / Keystore / FLAG_SECURE)"]
 
-    subgraph Core["組み込み Librclone (Go / rclone)"]
-        MemConf["完全インメモリ rclone.conf"]
-        Cache["2MiB LRU チャンクキャッシュ & 非同期先読み"]
-    end
-
-    Loopback["127.0.0.1 ローカル HTTP サーバー (256-bit トークン認証)"]
-
-    subgraph App["ネイティブアプリ層"]
-        iOS["iOS (SwiftUI / AVPlayer / Keychain / Face ID)"]
-        Android["Android (Jetpack Compose / Media3 ExoPlayer / Keystore / FLAG_SECURE)"]
-    end
-
-    Cloud <-->|"HTTPS Range / Native Protocol"| Core
-    Core <-->|"HTTP 206 Partial Content"| Loopback
-    Loopback <-->|"ephemeral HTTP"| App
+    Cloud <-->|HTTPS / Native| Core
+    Core <-->|HTTP 206 Range| Local
+    Local <--> iOS
+    Local <--> Android
 ```
 
 ---
@@ -105,19 +98,27 @@ flowchart TB
 
 ---
 
-## ビルド＆インストール方法（macOS / Android Studio 不要）
+## インストール方法
 
-GitHub Actions を使ってクラウド上で iOS IPA と Android APK の両方を自動ビルドできます。
+[**GitHub Releases**](https://github.com/lem0njuice0/CryptPlayer/releases) ページからビルド済みのバイナリを直接ダウンロードできます。
 
-### iOS (`Build CryptPlayer iOS IPA`)
-1. GitHub の **Actions** タブから **`Build CryptPlayer iOS IPA`** ワークフローを実行します。
-2. 完了後、Artifacts から **`CryptPlayer-unsigned-ipa`** をダウンロードし、**AltStore / SideStore / Sideloadly / TrollStore** 等で iPhone へインストールしてください。
+### iOS
+1. [Releases](https://github.com/lem0njuice0/CryptPlayer/releases) から最新の **`CryptPlayer-unsigned.ipa`** をダウンロードします。
+2. **AltStore / SideStore / Sideloadly / TrollStore** 等を使用して iPhone / iPad へサイドロードしてください。
 
-### Android (`Build CryptPlayer Android APK`)
-1. GitHub の **Actions** タブから **`Build CryptPlayer Android APK`** ワークフローを実行します。
-   - `ubuntu-latest` 上で Go + `gomobile bind` により `librclone.aar` (`arm64-v8a`) を生成し、Media3 (ExoPlayer) + Jetpack Compose アプリをビルドします。
-2. 完了後、Artifacts から **`CryptPlayer-android-apk`**（`CryptPlayer-android.apk`）をダウンロードし、そのまま Android 端末にインストールしてください。
+### Android
+1. [Releases](https://github.com/lem0njuice0/CryptPlayer/releases) から最新の **`CryptPlayer-android.apk`** をダウンロードします。
+2. Android 端末で APK を開きインストールしてください（初回のみ「提供元不明のアプリ」のインストール許可が必要です）。
    - Android 版は Media3 (ExoPlayer) 採用により **MKV / WebM / FLAC / OGG / Opus** もネイティブ再生に対応し、`FLAG_SECURE` と Android Keystore (`EncryptedSharedPreferences`) で保護されます。
+
+### 改ざん検証（任意）
+各リリースには **`SHA256SUMS.txt`** を同梱しています。ダウンロードした IPA / APK の SHA-256 ハッシュが一致することを確認できます。
+
+### ソースから自分でビルドする場合（GitHub Actions）
+リポジトリを Fork し、GitHub の **Actions** タブから以下のワークフローを手動実行（`Run workflow`）またはコード変更時に自動実行することで、macOS / Android Studio なしでビルドできます。
+- iOS: `Build CryptPlayer iOS IPA`
+- Android: `Build CryptPlayer Android APK`
+- リリース公開: `v*` タグ（例: `v1.0.0`）をプッシュすると `Release CryptPlayer` が自動で IPA / APK / `SHA256SUMS.txt` を公開します。
 
 ---
 
@@ -168,7 +169,30 @@ CryptPlayer/
 
 ---
 
-## プライバシーと免責事項
+## プライバシー・著作権・ライセンス・免責事項
 
-- 詳細は [PRIVACY.md](PRIVACY.md) を参照してください。CryptPlayer は分析ツール・トラッキング SDK・外部中継サーバーを一切含みません。
-- 本アプリは `rclone` ライブラリをアプリ内に組み込んで動作します。暗号化パスワードや `rclone.conf` のバックアップは各自の責任で安全に管理してください。
+### プライバシー
+- 詳細は [PRIVACY.md](PRIVACY.md) を参照してください。CryptPlayer は分析ツール・トラッキング SDK・広告・外部中継サーバーを一切含みません。
+
+### サードパーティ著作物・オープンソースライセンス
+本アプリは以下のオープンソースソフトウェアを使用しています。各ソフトウェアの著作権はそれぞれの著作者に帰属します。
+
+| ライブラリ / ツール | ライセンス | 著作権・配布元 |
+| :--- | :--- | :--- |
+| **[rclone](https://github.com/rclone/rclone)** | MIT License | Copyright (c) 2012-2026 Nick Craig-Wood & rclone contributors |
+| **[Go](https://go.dev/) / [gomobile](https://pkg.go.dev/golang.org/x/mobile)** | BSD-3-Clause License | Copyright (c) The Go Authors |
+| **[AndroidX / Jetpack Compose / Media3 (ExoPlayer) / Security Crypto / Biometric](https://developer.android.com/jetpack)** | Apache License 2.0 | Copyright (c) The Android Open Source Project |
+| **[Coil](https://github.com/coil-kt/coil)** | Apache License 2.0 | Copyright (c) Coil Contributors |
+| **[Kotlin](https://kotlinlang.org/)** | Apache License 2.0 | Copyright (c) JetBrains s.r.o. and Kotlin Programming Language contributors |
+
+*(iOS アプリ本体は Apple 標準フレームワークおよび組み込み `Librclone.xcframework` のみで構成されています。)*
+
+### 商標について
+- Apple、iPhone、iPad、iOS、Face ID、Touch ID、SwiftUI は Apple Inc. の商標です。
+- Android、Google Drive は Google LLC の商標です。
+- Microsoft OneDrive は Microsoft Corporation、Dropbox は Dropbox, Inc.、Amazon S3 は Amazon.com, Inc.、Backblaze B2 は Backblaze, Inc.、pCloud は pCloud AG、Box は Box, Inc.、MEGA は Mega Limited の商標または登録商標です。
+- **CryptPlayer は上記の各企業および rclone プロジェクトとは一切関係のない独立した非公式オープンソースプロジェクトです。**
+
+### 免責事項
+- 暗号化パスワードや `rclone.conf` のバックアップは各自の責任で安全に管理してください。本アプリの利用により生じたデータ損失その他の損害について、開発者は一切の責任を負いません。
+- バックアップ保護のため、ファイルのアップロード・編集・移動・削除機能はデフォルトでオフ（読み取り専用）になっています。高度な機能を有効化する際は十分にご注意ください。
