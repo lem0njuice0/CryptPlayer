@@ -309,8 +309,23 @@ struct FileBrowserView: View {
 
     // MARK: - List & Grid Views
 
+    private var continueItems: [ContinuePlaybackItem] {
+        guard currentPath.isEmpty, searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !remoteName.isEmpty else {
+            return []
+        }
+        return stateStore.continueItems(for: remoteName, limit: 8)
+    }
+
     private var listContentView: some View {
         List {
+            if !continueItems.isEmpty {
+                Section("続きから再生") {
+                    continueShelfView
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
+            }
+
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Section {
                     recursiveSearchBanner
@@ -387,6 +402,17 @@ struct FileBrowserView: View {
     private var gridContentView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if !continueItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("続きから再生")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 18)
+                        continueShelfView
+                            .padding(.horizontal, 14)
+                    }
+                }
+
                 if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     recursiveSearchBanner
                         .padding(.horizontal, 16)
@@ -440,6 +466,62 @@ struct FileBrowserView: View {
         .refreshable {
             await loadDirectory(forceRefresh: true)
         }
+    }
+
+    private var continueShelfView: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(continueItems) { entry in
+                    Button {
+                        handleFileTap(entry.file)
+                    } label: {
+                        GlassCard(cornerRadius: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: entry.file.mediaKind.symbolName)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(entry.file.mediaKind.tintColor)
+                                    Text(entry.file.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
+
+                                ProgressView(value: entry.progress.fraction)
+                                    .tint(entry.file.mediaKind == .video ? .purple : .pink)
+
+                                HStack {
+                                    Text(formatShortTime(entry.progress.position))
+                                    Spacer()
+                                    Text(formatShortTime(entry.progress.duration))
+                                }
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(10)
+                            .frame(width: 175, alignment: .leading)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            stateStore.clearPlaybackProgress(remoteName: entry.remoteName, path: entry.path)
+                        } label: {
+                            Label("続きから再生から削除", systemImage: "xmark.circle")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func formatShortTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
+        let total = Int(seconds)
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
     }
 
     @ViewBuilder

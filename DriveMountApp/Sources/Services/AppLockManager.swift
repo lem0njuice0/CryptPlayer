@@ -13,6 +13,7 @@ final class AppLockManager: ObservableObject {
     /// Prevents infinite Face ID re-prompt loops when the user cancels auth
     /// (canceling LAContext transitions scenePhase .inactive -> .active).
     private var suppressAutoPromptUntilBackground: Bool = false
+    private var backgroundedAt: Date?
 
     init(prefs: SecurityPreferences? = nil) {
         let resolved = prefs ?? .shared
@@ -24,6 +25,13 @@ final class AppLockManager: ObservableObject {
         switch phase {
         case .active:
             isPrivacyShieldVisible = false
+            if prefs.appLockEnabled, !isLocked, let bgTime = backgroundedAt {
+                let elapsed = Date().timeIntervalSince(bgTime)
+                if elapsed >= Double(prefs.lockGracePeriodSeconds) {
+                    isLocked = true
+                }
+            }
+            backgroundedAt = nil
             if isLocked && !isAuthenticating && !suppressAutoPromptUntilBackground {
                 Task { await authenticate(userInitiated: false) }
             }
@@ -34,7 +42,8 @@ final class AppLockManager: ObservableObject {
         case .background:
             isPrivacyShieldVisible = true
             suppressAutoPromptUntilBackground = false
-            if prefs.appLockEnabled {
+            backgroundedAt = Date()
+            if prefs.appLockEnabled && prefs.lockGracePeriodSeconds == 0 {
                 isLocked = true
             }
         @unknown default:

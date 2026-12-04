@@ -53,6 +53,7 @@ targets:
       - sdk: ImageIO.framework
       - sdk: LocalAuthentication.framework
       - sdk: MediaPlayer.framework
+      - sdk: Network.framework
       - sdk: PDFKit.framework
       - sdk: QuickLook.framework
       - sdk: Security.framework

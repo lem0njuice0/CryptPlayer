@@ -92,6 +92,37 @@ final class RcloneBridgeService: ObservableObject {
         }
     }
 
+    func isConfigEncrypted(_ rawContent: String) -> Bool {
+        #if canImport(Librclone)
+        return engine?.isConfigEncrypted(rawContent) ?? false
+        #else
+        return rawContent.contains("RCLONE_ENCRYPT_V0:")
+        #endif
+    }
+
+    func decryptConfig(_ rawContent: String, password: String) async throws -> String {
+        #if canImport(Librclone)
+        guard let engine else { throw AppError.engineUnavailable }
+        return try await Task.detached(priority: .userInitiated) { () throws -> String in
+            guard let res = engine.decryptConfig(rawContent, password: password) else {
+                throw AppError.rpcFailed("復号応答が空でした。")
+            }
+            if res.status < 200 || res.status >= 300 || !res.errorMessage.isEmpty {
+                throw AppError.rpcFailed(res.errorMessage.isEmpty ? "復号に失敗しました。" : res.errorMessage)
+            }
+            return res.output
+        }.value
+        #else
+        throw AppError.engineUnavailable
+        #endif
+    }
+
+    func applyPrefetchPolicy(saveData: Bool) {
+        #if canImport(Librclone)
+        engine?.setPrefetchChunks(saveData ? 1 : 2)
+        #endif
+    }
+
     func importConfig(_ rawContent: String) async throws {
         let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

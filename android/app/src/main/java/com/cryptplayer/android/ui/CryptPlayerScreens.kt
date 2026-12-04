@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
@@ -329,6 +331,66 @@ private fun FileBrowserScreen(
             }
         }
 
+        val continueList = remember(ui.playbackPositions, remoteName, ui.currentPath, ui.searchQuery) {
+            if (ui.currentPath.isNotEmpty() || ui.searchQuery.isNotBlank() || remoteName.isEmpty()) {
+                emptyList()
+            } else {
+                val prefix = "$remoteName|"
+                ui.playbackPositions.entries
+                    .filter { it.key.startsWith(prefix) }
+                    .sortedByDescending { it.value.updatedAt }
+                    .take(8)
+                    .map { (k, progress) ->
+                        val path = k.removePrefix(prefix)
+                        val name = path.substringAfterLast('/')
+                        RemoteFile(path, name, 0L, "", "", false) to progress
+                    }
+            }
+        }
+
+        if (continueList.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+                Text(
+                    "続きから再生",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(continueList, key = { it.first.path }) { (file, progress) ->
+                        ElevatedCard(
+                            modifier = Modifier
+                                .width(176.dp)
+                                .combinedClickable(
+                                    onClick = { vm.openFile(file, listOf(file)) },
+                                    onLongClick = { vm.clearPlaybackProgress(remoteName, file.path) }
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(
+                                        mediaIcon(file.mediaKind),
+                                        contentDescription = null,
+                                        tint = mediaTint(file.mediaKind),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(file.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth())
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(formatMs(progress.positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(formatMs(progress.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         when {
             ui.isLoading && displayedFiles.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -367,8 +429,9 @@ private fun FileBrowserScreen(
                     items(displayedFiles, key = { it.path }) { file ->
                         val isFav = ui.favorites.any { it.id == "$remoteName|${file.path}" }
                         val progress = ui.playbackPositions["$remoteName|${file.path}"]?.fraction
-                        val url = remember(ui.serverAddress, file.path) {
-                            if (file.mediaKind == MediaKind.IMAGE && file.size <= 12L * 1024 * 1024 && ui.serverAddress.isNotEmpty()) {
+                        val allowThumb = !(ui.cellularDataSaverEnabled && ui.isOnMeteredNetwork)
+                        val url = remember(ui.serverAddress, file.path, allowThumb) {
+                            if (allowThumb && file.mediaKind == MediaKind.IMAGE && file.size <= 12L * 1024 * 1024 && ui.serverAddress.isNotEmpty()) {
                                 vm.repo.streamUrl(file)
                             } else null
                         }
@@ -633,6 +696,27 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showMutationConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var pendingEncryptedConf by remember { mutableStateOf<String?>(null) }
+    var pendingClearInput by remember { mutableStateOf(false) }
+    var decryptPassword by remember { mutableStateOf("") }
+    var showGraceMenu by remember { mutableStateOf(false) }
+
+    fun handleConfigSubmission(raw: String, clearInput: Boolean) {
+        if (vm.isConfigEncrypted(raw)) {
+            pendingEncryptedConf = raw
+            pendingClearInput = clearInput
+            decryptPassword = ""
+            return
+        }
+        vm.importConfig(
+            content = raw,
+            onSuccess = {
+                if (clearInput) configInput = ""
+                statusMessage = "rclone.conf を暗号化保存し、ローカル復号サーバーを起動しました。"
+            },
+            onError = { statusMessage = "インポート失敗: $it" }
+        )
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -643,11 +727,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
                 ?: throw IllegalStateException("ファイルを読み込めませんでした。")
         }.onSuccess { content ->
-            vm.importConfig(
-                content = content,
-                onSuccess = { statusMessage = "rclone.conf を暗号化保存し、ローカル復号サーバーを起動しました。" },
-                onError = { statusMessage = "インポート失敗: $it" }
-            )
+            handleConfigSubmission(content, clearInput = false)
         }.onFailure {
             statusMessage = "読み込み失敗: ${it.message}"
         }
@@ -727,12 +807,41 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                             }
                         }
                     )
+                    if (ui.appLockEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("ロックまでの待機時間", style = MaterialTheme.typography.bodyMedium)
+                            Box {
+                                val label = when (ui.lockGracePeriodSeconds) {
+                                    60 -> "1分後"
+                                    300 -> "5分後"
+                                    else -> "即時"
+                                }
+                                TextButton(onClick = { showGraceMenu = true }) { Text(label) }
+                                DropdownMenu(expanded = showGraceMenu, onDismissRequest = { showGraceMenu = false }) {
+                                    DropdownMenuItem(text = { Text("即時") }, onClick = { vm.setLockGracePeriodSeconds(0); showGraceMenu = false })
+                                    DropdownMenuItem(text = { Text("1分後") }, onClick = { vm.setLockGracePeriodSeconds(60); showGraceMenu = false })
+                                    DropdownMenuItem(text = { Text("5分後") }, onClick = { vm.setLockGracePeriodSeconds(300); showGraceMenu = false })
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider()
                     SettingSwitchRow(
                         title = "バックグラウンド時にサーバー自動停止",
                         subtitle = "再生中でない場合は復号サーバーを停止しメモリ・電力を節約",
                         checked = ui.autoStopServerInBackground,
                         onCheckedChange = { vm.setAutoStopServerInBackground(it) }
+                    )
+                    HorizontalDivider()
+                    SettingSwitchRow(
+                        title = "スマート省通信・省電力モード",
+                        subtitle = "モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約",
+                        checked = ui.cellularDataSaverEnabled,
+                        onCheckedChange = { vm.setCellularDataSaverEnabled(it) }
                     )
                 }
             }
@@ -792,14 +901,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     Button(
                         onClick = {
                             focusManager.clearFocus()
-                            vm.importConfig(
-                                content = configInput,
-                                onSuccess = {
-                                    configInput = ""
-                                    statusMessage = "rclone.conf を暗号化保存し、ローカル復号サーバーを起動しました。"
-                                },
-                                onError = { statusMessage = "インポート失敗: $it" }
-                            )
+                            handleConfigSubmission(configInput, clearInput = true)
                         },
                         enabled = configInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
@@ -849,6 +951,45 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("キャンセル") } },
             title = { Text("設定と履歴を削除しますか？") },
             text = { Text("保存済みの rclone.conf・お気に入り・再生履歴を端末から完全消去します。") }
+        )
+    }
+
+    pendingEncryptedConf?.let { enc ->
+        AlertDialog(
+            onDismissRequest = { pendingEncryptedConf = null; decryptPassword = "" },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pass = decryptPassword
+                    val shouldClear = pendingClearInput
+                    pendingEncryptedConf = null
+                    decryptPassword = ""
+                    vm.decryptAndImportConfig(
+                        encryptedContent = enc,
+                        password = pass,
+                        onSuccess = {
+                            if (shouldClear) configInput = ""
+                            statusMessage = "暗号化 rclone.conf をメモリ上で復号し、Keystore に暗号化保存しました。"
+                        },
+                        onError = { statusMessage = "復号・インポート失敗: $it" }
+                    )
+                }) { Text("復号して接続") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingEncryptedConf = null; decryptPassword = "" }) { Text("キャンセル") }
+            },
+            title = { Text("暗号化された rclone.conf") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("rclone の設定パスワード (RCLONE_CONFIG_PASS) を入力するとメモリ上のみで復号します。", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = decryptPassword,
+                        onValueChange = { decryptPassword = it },
+                        label = { Text("復号パスワード") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                }
+            }
         )
     }
 

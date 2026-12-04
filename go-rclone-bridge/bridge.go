@@ -297,6 +297,34 @@ func (e *Engine) InvalidateCache() {
 	InvalidateServerCache()
 }
 
+// IsConfigEncrypted reports whether confContent is encrypted with rclone (RCLONE_ENCRYPT_V0).
+func (e *Engine) IsConfigEncrypted(confContent string) bool {
+	return IsEncryptedRcloneConfig(confContent)
+}
+
+// DecryptConfig decrypts an RCLONE_ENCRYPT_V0 rclone.conf string in memory
+// and returns an RPCResult (Output holds decrypted plaintext on status 200).
+func (e *Engine) DecryptConfig(confContent string, password string) *RPCResult {
+	plain, err := DecryptRcloneConfig(confContent, password)
+	if err != nil {
+		return &RPCResult{
+			Output:       "",
+			ErrorMessage: err.Error(),
+			Status:       400,
+		}
+	}
+	return &RPCResult{
+		Output:       plain,
+		ErrorMessage: "",
+		Status:       200,
+	}
+}
+
+// SetPrefetchChunks sets how many ahead chunks (0..2) are prefetched during streaming.
+func (e *Engine) SetPrefetchChunks(count int) {
+	SetPrefetchDepth(count)
+}
+
 // UploadFile streams a local file directly into remoteName at remotePath using
 // rclone's Fs.Put (encrypting on-the-fly for crypt remotes with minimal memory).
 func (e *Engine) UploadFile(remoteName string, remotePath string, localPath string) error {

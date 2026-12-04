@@ -7,6 +7,7 @@ struct DriveMountApp: App {
     @StateObject private var lockManager = AppLockManager()
     @StateObject private var securityPrefs = SecurityPreferences.shared
     @StateObject private var stateStore = SecureStateStore.shared
+    @StateObject private var networkMonitor = NetworkMonitor.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -18,6 +19,7 @@ struct DriveMountApp: App {
                     .environmentObject(lockManager)
                     .environmentObject(securityPrefs)
                     .environmentObject(stateStore)
+                    .environmentObject(networkMonitor)
                     .blur(radius: (lockManager.isLocked || lockManager.isPrivacyShieldVisible) ? 20 : 0)
                     .allowsHitTesting(!lockManager.isLocked && !lockManager.isPrivacyShieldVisible)
 
@@ -36,10 +38,17 @@ struct DriveMountApp: App {
             .animation(.easeInOut(duration: 0.2), value: lockManager.isLocked)
             .animation(.easeInOut(duration: 0.15), value: lockManager.isPrivacyShieldVisible)
             .task {
+                bridge.applyPrefetchPolicy(saveData: networkMonitor.shouldSaveData)
                 await bridge.bootstrap()
                 if lockManager.isLocked {
                     await lockManager.authenticate()
                 }
+            }
+            .onChange(of: networkMonitor.isCellularOrConstrained) { _ in
+                bridge.applyPrefetchPolicy(saveData: networkMonitor.shouldSaveData)
+            }
+            .onChange(of: securityPrefs.cellularDataSaverEnabled) { _ in
+                bridge.applyPrefetchPolicy(saveData: networkMonitor.shouldSaveData)
             }
             .onChange(of: scenePhase) { newPhase in
                 lockManager.handleScenePhaseChange(newPhase)

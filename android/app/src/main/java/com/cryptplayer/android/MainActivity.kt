@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity() {
     private val vm: CryptPlayerViewModel by viewModels()
     private val isLockedState = mutableStateOf(false)
     private var suppressAutoAuthUntilBackground = false
+    private var backgroundedAtMs: Long = 0L
 
     private lateinit var memoryOnlyImageLoader: ImageLoader
 
@@ -75,7 +76,15 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         vm.isAwaitingSystemPicker = false
+        vm.refreshNetworkState()
         vm.onEnterForeground()
+        if (vm.storage.appLockEnabled && !isLockedState.value && backgroundedAtMs > 0L) {
+            val elapsedSec = (System.currentTimeMillis() - backgroundedAtMs) / 1000L
+            if (elapsedSec >= vm.storage.lockGracePeriodSeconds) {
+                isLockedState.value = true
+            }
+        }
+        backgroundedAtMs = 0L
         if (isLockedState.value && !suppressAutoAuthUntilBackground) {
             triggerBiometricUnlock()
         }
@@ -90,7 +99,8 @@ class MainActivity : AppCompatActivity() {
         memoryOnlyImageLoader.memoryCache?.clear()
         vm.onEnterBackground()
         suppressAutoAuthUntilBackground = false
-        if (vm.storage.appLockEnabled) {
+        backgroundedAtMs = System.currentTimeMillis()
+        if (vm.storage.appLockEnabled && vm.storage.lockGracePeriodSeconds == 0) {
             isLockedState.value = true
         }
     }

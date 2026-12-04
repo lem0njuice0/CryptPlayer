@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rclone/rclone/fs"
@@ -199,9 +200,25 @@ type localStreamServer struct {
 }
 
 var (
-	serverMu     sync.Mutex
-	activeServer *localStreamServer
+	serverMu      sync.Mutex
+	activeServer  *localStreamServer
+	prefetchDepth atomic.Int32
 )
+
+func init() {
+	prefetchDepth.Store(2)
+}
+
+// SetPrefetchDepth dynamically adjusts the number of ahead chunks (0..2)
+// prefetched during playback (e.g. 2 on Wi-Fi, 1 on cellular data saver).
+func SetPrefetchDepth(depth int) {
+	if depth < 0 {
+		depth = 0
+	} else if depth > 2 {
+		depth = 2
+	}
+	prefetchDepth.Store(int32(depth))
+}
 
 func generateSessionToken() (string, error) {
 	var b [32]byte
@@ -590,10 +607,13 @@ func (s *localStreamServer) serveCachedRange(
 	// Trigger background prefetch of the next chunk(s) during actual playback
 	// (skip tiny 2-byte AVPlayer probe requests like bytes=0-1).
 	contentLen := end - start + 1
-	if contentLen > 64*1024 && lastChunk+1 < totalChunks {
-		s.prefetchChunkAsync(obj, relPath, modUnix, size, lastChunk+1)
-		if lastChunk+2 < totalChunks {
-			s.prefetchChunkAsync(obj, relPath, modUnix, size, lastChunk+2)
+	depth := int(prefetchDepth.Load())
+	if contentLen > 64*1024 && depth > 0 {
+		for step := 1; step <= depth; step++ {
+			target := lastChunk + int64(step)
+			if target < totalChunks {
+				s.prefetchChunkAsync(obj, relPath, modUnix, size, target)
+			}
 		}
 	}
 

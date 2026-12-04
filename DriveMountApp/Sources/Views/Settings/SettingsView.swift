@@ -16,6 +16,9 @@ struct SettingsView: View {
     @State private var isShowingAlert: Bool = false
     @State private var isShowingClearConfirmation: Bool = false
     @State private var isShowingMutationWarning: Bool = false
+    @State private var pendingEncryptedConfig: String?
+    @State private var pendingClearInputOnSuccess: Bool = false
+    @State private var configDecryptPassword: String = ""
 
     var body: some View {
         ZStack {
@@ -67,6 +70,27 @@ struct SettingsView: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text("オンにすると、リモート上の暗号化ファイルに対してアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。")
+        }
+        .alert("暗号化された rclone.conf", isPresented: Binding(
+            get: { pendingEncryptedConfig != nil },
+            set: { if !$0 { pendingEncryptedConfig = nil; configDecryptPassword = "" } }
+        )) {
+            SecureField("復号パスワード (RCLONE_CONFIG_PASS)", text: $configDecryptPassword)
+            Button("復号して接続") {
+                if let enc = pendingEncryptedConfig {
+                    let pass = configDecryptPassword
+                    let shouldClear = pendingClearInputOnSuccess
+                    pendingEncryptedConfig = nil
+                    configDecryptPassword = ""
+                    Task { await decryptAndImport(enc, password: pass, clearInputOnSuccess: shouldClear) }
+                }
+            }
+            Button("キャンセル", role: .cancel) {
+                pendingEncryptedConfig = nil
+                configDecryptPassword = ""
+            }
+        } message: {
+            Text("この rclone.conf は rclone により暗号化されています。パスワードを入力するとメモリ上のみで復号して Keychain に保存します。")
         }
         .confirmationDialog(
             "保存済みの rclone.conf を削除しますか？",
@@ -236,6 +260,20 @@ struct SettingsView: View {
                     }
                 }
 
+                if securityPrefs.appLockEnabled {
+                    HStack {
+                        Text("ロックまでの待機時間")
+                            .font(.subheadline)
+                        Spacer()
+                        Picker("ロック待機時間", selection: $securityPrefs.lockGracePeriodSeconds) {
+                            Text("即時").tag(0)
+                            Text("1分後").tag(60)
+                            Text("5分後").tag(300)
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
+
                 Divider()
 
                 Toggle(isOn: $securityPrefs.hideLockScreenMetadata) {
@@ -255,6 +293,18 @@ struct SettingsView: View {
                         Text("バックグラウンド時にサーバー自動停止")
                             .font(.subheadline.weight(.medium))
                         Text("再生中でない場合は復号サーバーを停止しメモリ・電力を節約")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Divider()
+
+                Toggle(isOn: $securityPrefs.cellularDataSaverEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("スマート省通信・省電力モード")
+                            .font(.subheadline.weight(.medium))
+                        Text("モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -392,6 +442,13 @@ struct SettingsView: View {
     }
 
     private func importConfigContent(_ content: String, clearInputOnSuccess: Bool) async {
+        if bridge.isConfigEncrypted(content) {
+            pendingEncryptedConfig = content
+            pendingClearInputOnSuccess = clearInputOnSuccess
+            configDecryptPassword = ""
+            return
+        }
+
         isImporting = true
         defer { isImporting = false }
 
@@ -406,6 +463,25 @@ struct SettingsView: View {
             )
         } catch {
             showAlert(title: "インポート失敗", message: error.localizedDescription)
+        }
+    }
+
+    private func decryptAndImport(_ encrypted: String, password: String, clearInputOnSuccess: Bool) async {
+        isImporting = true
+        defer { isImporting = false }
+
+        do {
+            let decrypted = try await bridge.decryptConfig(encrypted, password: password)
+            try await bridge.importConfig(decrypted)
+            if clearInputOnSuccess {
+                configInputText = ""
+            }
+            showAlert(
+                title: "復号・保存完了",
+                message: "暗号化 rclone.conf をメモリ上で復号し、Keychain に暗号化保存しました。"
+            )
+        } catch {
+            showAlert(title: "復号・インポート失敗", message: error.localizedDescription)
         }
     }
 

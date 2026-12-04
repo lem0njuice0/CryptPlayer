@@ -45,11 +45,22 @@ struct PlaybackProgress: Codable, Hashable {
     let position: Double
     let duration: Double
     let updatedAt: Date
+    var fileName: String? = nil
+    var mediaKindRaw: String? = nil
 
     var fraction: Double {
         guard duration > 0 else { return 0 }
         return min(max(position / duration, 0), 1)
     }
+}
+
+struct ContinuePlaybackItem: Identifiable, Hashable {
+    let remoteName: String
+    let path: String
+    let file: RemoteFile
+    let progress: PlaybackProgress
+
+    var id: String { "\(remoteName)|\(path)" }
 }
 
 /// Persists sensitive browsing state (favorites, playback resume positions, sort
@@ -133,7 +144,14 @@ final class SecureStateStore: ObservableObject {
         playbackPositions[progressKey(remoteName: remoteName, path: path)]
     }
 
-    func savePlaybackProgress(remoteName: String, path: String, position: Double, duration: Double) {
+    func savePlaybackProgress(
+        remoteName: String,
+        path: String,
+        position: Double,
+        duration: Double,
+        fileName: String? = nil,
+        mediaKind: MediaKind? = nil
+    ) {
         guard position.isFinite, duration.isFinite, duration > 5 else { return }
         let key = progressKey(remoteName: remoteName, path: path)
 
@@ -148,7 +166,14 @@ final class SecureStateStore: ObservableObject {
         // Ignore very beginning (< 3s) so accidental taps don't pollute resume state.
         guard position >= 3.0 else { return }
 
-        playbackPositions[key] = PlaybackProgress(position: position, duration: duration, updatedAt: Date())
+        let resolvedName = fileName ?? (path as NSString).lastPathComponent
+        playbackPositions[key] = PlaybackProgress(
+            position: position,
+            duration: duration,
+            updatedAt: Date(),
+            fileName: resolvedName,
+            mediaKindRaw: mediaKind?.rawValue
+        )
 
         if playbackPositions.count > maxPlaybackEntries {
             let sortedKeys = playbackPositions
@@ -160,6 +185,20 @@ final class SecureStateStore: ObservableObject {
             }
         }
         scheduleSave()
+    }
+
+    func continueItems(for remoteName: String, limit: Int = 10) -> [ContinuePlaybackItem] {
+        let prefix = "\(remoteName)|"
+        return playbackPositions
+            .filter { $0.key.hasPrefix(prefix) }
+            .sorted { $0.value.updatedAt > $1.value.updatedAt }
+            .prefix(limit)
+            .map { key, progress in
+                let path = String(key.dropFirst(prefix.count))
+                let name = progress.fileName ?? (path as NSString).lastPathComponent
+                let file = RemoteFile(path: path, name: name, size: 0, mimeType: "", modTime: "", isDir: false)
+                return ContinuePlaybackItem(remoteName: remoteName, path: path, file: file, progress: progress)
+            }
     }
 
     func clearPlaybackProgress(remoteName: String, path: String) {

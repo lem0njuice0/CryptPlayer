@@ -7,6 +7,8 @@ struct FileGridItemView: View {
     let resumeFraction: Double?
 
     @EnvironmentObject private var bridge: RcloneBridgeService
+    @EnvironmentObject private var networkMonitor: NetworkMonitor
+    @EnvironmentObject private var securityPrefs: SecurityPreferences
     @State private var thumbnail: UIImage?
 
     private var cacheKey: String {
@@ -74,12 +76,14 @@ struct FileGridItemView: View {
             }
             .padding(8)
         }
-        .task(id: "\(cacheKey)|\(bridge.serverAddress)") {
+        .task(id: "\(cacheKey)|\(bridge.serverAddress)|\(networkMonitor.isCellularOrConstrained)|\(securityPrefs.cellularDataSaverEnabled)") {
             guard file.mediaKind == .image else { return }
             if let cached = ThumbnailCacheManager.shared.cachedThumbnail(for: cacheKey) {
                 self.thumbnail = cached
                 return
             }
+            // Skip automatic thumbnail downloads on cellular when smart data saver is active.
+            guard !(securityPrefs.cellularDataSaverEnabled && networkMonitor.isCellularOrConstrained) else { return }
             guard let url = bridge.streamURL(for: file) else { return }
             self.thumbnail = await ThumbnailCacheManager.shared.loadThumbnail(
                 for: file,

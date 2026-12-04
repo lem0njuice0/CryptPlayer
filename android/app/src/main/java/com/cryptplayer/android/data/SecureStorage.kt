@@ -54,9 +54,19 @@ class SecureStorage(context: Context) {
         get() = prefs.getBoolean(KEY_APP_LOCK, false)
         set(value) = prefs.edit().putBoolean(KEY_APP_LOCK, value).apply()
 
+    /** Grace period in seconds before re-locking after background (0 = immediate, 60 = 1m, 300 = 5m). */
+    var lockGracePeriodSeconds: Int
+        get() = prefs.getInt(KEY_LOCK_GRACE_SEC, 0)
+        set(value) = prefs.edit().putInt(KEY_LOCK_GRACE_SEC, value).apply()
+
     var autoStopServerInBackground: Boolean
         get() = prefs.getBoolean(KEY_AUTO_STOP_BG, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_STOP_BG, value).apply()
+
+    /** Smart data & power saver on metered/cellular networks (ON by default). */
+    var cellularDataSaverEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DATA_SAVER, true)
+        set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER, value).apply()
 
     /** Advanced read-only protection: OFF by default to protect encrypted backups. */
     var allowFileMutations: Boolean
@@ -179,7 +189,9 @@ class SecureStorage(context: Context) {
         private const val KEY_RCLONE_CONF = "rclone_conf"
         private const val KEY_SELECTED_REMOTE = "selected_remote"
         private const val KEY_APP_LOCK = "app_lock"
+        private const val KEY_LOCK_GRACE_SEC = "lock_grace_sec"
         private const val KEY_AUTO_STOP_BG = "auto_stop_bg"
+        private const val KEY_DATA_SAVER = "cellular_data_saver"
         private const val KEY_ALLOW_MUTATIONS = "allow_mutations"
         private const val KEY_SORT_FIELD = "sort_field"
         private const val KEY_SORT_ASC = "sort_asc"

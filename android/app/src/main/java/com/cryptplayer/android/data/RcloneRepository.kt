@@ -71,6 +71,21 @@ class RcloneRepository(private val storage: SecureStorage) {
         }.sortedWith(compareByDescending<RcloneRemote> { it.isCrypt }.thenBy { it.name.lowercase() })
     }
 
+    fun isConfigEncrypted(content: String): Boolean = engine.isConfigEncrypted(content)
+
+    suspend fun decryptConfig(content: String, password: String): String = withContext(Dispatchers.IO) {
+        val res = engine.decryptConfig(content, password)
+            ?: throw IllegalStateException("復号応答が空でした。")
+        if (res.status < 200 || res.status >= 300 || res.errorMessage.isNotEmpty()) {
+            throw IllegalStateException(res.errorMessage.ifEmpty { "復号に失敗しました。" })
+        }
+        res.output
+    }
+
+    fun setPrefetchChunks(count: Int) {
+        engine.setPrefetchChunks(count.toLong())
+    }
+
     suspend fun loadConfig(content: String, persist: Boolean): List<RcloneRemote> = withContext(Dispatchers.IO) {
         val remotes = parseRemotes(content)
         require(remotes.isNotEmpty()) { "有効なリモート設定（[remote_name]）が見つかりませんでした。" }

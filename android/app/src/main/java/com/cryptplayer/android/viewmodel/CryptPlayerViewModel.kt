@@ -1,6 +1,8 @@
 package com.cryptplayer.android.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -66,7 +68,10 @@ data class UiState(
     val favorites: List<FavoriteEntry> = emptyList(),
     val playbackPositions: Map<String, PlaybackProgress> = emptyMap(),
     val appLockEnabled: Boolean = false,
+    val lockGracePeriodSeconds: Int = 0,
     val autoStopServerInBackground: Boolean = true,
+    val cellularDataSaverEnabled: Boolean = true,
+    val isOnMeteredNetwork: Boolean = false,
     val allowFileMutations: Boolean = false,
     // Audio player state
     val currentAudioTrack: RemoteFile? = null,
@@ -98,7 +103,9 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             favorites = storage.loadFavorites(),
             playbackPositions = storage.loadPlaybackPositions(),
             appLockEnabled = storage.appLockEnabled,
+            lockGracePeriodSeconds = storage.lockGracePeriodSeconds,
             autoStopServerInBackground = storage.autoStopServerInBackground,
+            cellularDataSaverEnabled = storage.cellularDataSaverEnabled,
             allowFileMutations = storage.allowFileMutations
         )
     )
@@ -118,7 +125,37 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         purgeEphemeralCacheFiles()
+        refreshNetworkState()
         bootstrap()
+    }
+
+    fun refreshNetworkState() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val metered = cm?.isActiveNetworkMetered ?: false
+        _ui.update { it.copy(isOnMeteredNetwork = metered) }
+        val saveData = _ui.value.cellularDataSaverEnabled && metered
+        repo.setPrefetchChunks(if (saveData) 1 else 2)
+    }
+
+    fun isConfigEncrypted(content: String): Boolean = repo.isConfigEncrypted(content)
+
+    fun decryptAndImportConfig(
+        encryptedContent: String,
+        password: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            try {
+                val plain = repo.decryptConfig(encryptedContent, password)
+                val err = applyConfigInternal(plain, persist = true)
+                if (err == null) onSuccess() else onError(err)
+            } catch (e: Exception) {
+                val msg = e.message ?: "復号に失敗しました。"
+                _ui.update { it.copy(errorMessage = msg) }
+                onError(msg)
+            }
+        }
     }
 
     fun purgeEphemeralCacheFiles() {
@@ -374,9 +411,21 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         _ui.update { it.copy(appLockEnabled = enabled) }
     }
 
+    fun setLockGracePeriodSeconds(seconds: Int) {
+        storage.lockGracePeriodSeconds = seconds
+        _ui.update { it.copy(lockGracePeriodSeconds = seconds) }
+    }
+
     fun setAutoStopServerInBackground(enabled: Boolean) {
         storage.autoStopServerInBackground = enabled
         _ui.update { it.copy(autoStopServerInBackground = enabled) }
+    }
+
+    fun setCellularDataSaverEnabled(enabled: Boolean) {
+        storage.cellularDataSaverEnabled = enabled
+        _ui.update { it.copy(cellularDataSaverEnabled = enabled) }
+        val saveData = enabled && _ui.value.isOnMeteredNetwork
+        repo.setPrefetchChunks(if (saveData) 1 else 2)
     }
 
     fun setAllowFileMutations(enabled: Boolean) {
