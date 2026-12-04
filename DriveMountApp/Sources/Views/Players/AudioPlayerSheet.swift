@@ -68,8 +68,13 @@ struct AudioPlayerSheet: View {
                             ),
                             in: 0...max(audioPlayer.duration, 1),
                             onEditingChanged: { editing in
-                                if !editing {
-                                    audioPlayer.seek(to: dragValue)
+                                if editing {
+                                    dragValue = audioPlayer.currentTime
+                                    isDraggingSlider = true
+                                } else {
+                                    if isDraggingSlider {
+                                        audioPlayer.seek(to: dragValue)
+                                    }
                                     isDraggingSlider = false
                                 }
                             }

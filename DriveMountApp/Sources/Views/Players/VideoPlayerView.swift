@@ -277,6 +277,7 @@ struct VideoPlayerView: View {
                 self.isLoadingTrack = false
                 avPlayer.playImmediately(atRate: playbackRate)
             } catch {
+                if Task.isCancelled { return }
                 self.errorMessage = error.localizedDescription
                 self.isLoadingTrack = false
             }

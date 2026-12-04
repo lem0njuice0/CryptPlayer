@@ -3,6 +3,7 @@ package com.cryptplayer.android.ui
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -91,6 +92,8 @@ fun VideoPlayerOverlay(
     val currentIndexRef = rememberUpdatedState(currentIndex)
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    BackHandler(onBack = onClose)
+
     // Pause video and persist resume position when moving to background.
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
@@ -147,6 +150,8 @@ fun VideoPlayerOverlay(
                 exoPlayer.seekTo(saved)
             }
             exoPlayer.playWhenReady = true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMsg = e.message
         }
@@ -218,13 +223,27 @@ fun VideoPlayerOverlay(
 
             if (session.playlist.size > 1) {
                 IconButton(
-                    onClick = { if (currentIndex > 0) currentIndex-- },
+                    onClick = {
+                        if (currentIndex > 0) {
+                            if (exoPlayer.duration > 5_000L) {
+                                vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
+                            }
+                            currentIndex--
+                        }
+                    },
                     enabled = currentIndex > 0
                 ) {
                     Icon(Icons.Default.SkipPrevious, contentDescription = "前の動画", tint = Color.White)
                 }
                 IconButton(
-                    onClick = { if (currentIndex + 1 < session.playlist.size) currentIndex++ },
+                    onClick = {
+                        if (currentIndex + 1 < session.playlist.size) {
+                            if (exoPlayer.duration > 5_000L) {
+                                vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
+                            }
+                            currentIndex++
+                        }
+                    },
                     enabled = currentIndex + 1 < session.playlist.size
                 ) {
                     Icon(Icons.Default.SkipNext, contentDescription = "次の動画", tint = Color.White)
@@ -293,6 +312,8 @@ fun FilePreviewOverlay(
     var isLoading by remember { mutableStateOf(file.mediaKind != MediaKind.IMAGE) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(onBack = onClose)
 
     DisposableEffect(Unit) {
         onDispose {
