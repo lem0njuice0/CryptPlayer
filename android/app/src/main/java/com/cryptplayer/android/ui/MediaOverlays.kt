@@ -3,7 +3,11 @@ package com.cryptplayer.android.ui
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -62,6 +67,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
+@OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerOverlay(
     session: VideoSession,
@@ -74,6 +80,7 @@ fun VideoPlayerOverlay(
     var playbackRate by remember { mutableFloatStateOf(1.0f) }
     var autoPlayNext by remember { mutableStateOf(true) }
     var showRateMenu by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val currentFile = session.playlist.getOrNull(currentIndex) ?: session.playlist.first()
@@ -189,104 +196,108 @@ fun VideoPlayerOverlay(
                         player = exoPlayer
                         useController = true
                         keepScreenOn = true
+                        setControllerVisibilityListener(
+                            PlayerView.ControllerVisibilityListener { visibility ->
+                                controlsVisible = (visibility == View.VISIBLE)
+                            }
+                        )
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Top compact overlay controls
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Top bar synchronized with ExoPlayer's native controller fade-in / fade-out
+        AnimatedVisibility(
+            visible = controlsVisible || errorMsg != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(
-                    currentFile.name,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (session.playlist.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "閉じる", tint = Color.White)
+                }
+
+                Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(
-                        "${currentIndex + 1} / ${session.playlist.size}",
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.labelSmall
+                        currentFile.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            if (session.playlist.size > 1) {
-                IconButton(
-                    onClick = {
-                        if (currentIndex > 0) {
-                            if (exoPlayer.duration > 5_000L) {
-                                vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
-                            }
-                            currentIndex--
-                        }
-                    },
-                    enabled = currentIndex > 0
-                ) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "前の動画", tint = Color.White)
-                }
-                IconButton(
-                    onClick = {
-                        if (currentIndex + 1 < session.playlist.size) {
-                            if (exoPlayer.duration > 5_000L) {
-                                vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
-                            }
-                            currentIndex++
-                        }
-                    },
-                    enabled = currentIndex + 1 < session.playlist.size
-                ) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "次の動画", tint = Color.White)
-                }
-            }
-
-            IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
-                Icon(Icons.Default.Replay10, contentDescription = "-10秒", tint = Color.White)
-            }
-            IconButton(onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) }) {
-                Icon(Icons.Default.Forward10, contentDescription = "+10秒", tint = Color.White)
-            }
-
-            Box {
-                TextButton(onClick = { showRateMenu = true }) {
-                    Text("${playbackRate}x", color = Color.White)
-                }
-                DropdownMenu(expanded = showRateMenu, onDismissRequest = { showRateMenu = false }) {
-                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { r ->
-                        DropdownMenuItem(
-                            text = { Text("${r}x") },
-                            onClick = {
-                                playbackRate = r
-                                exoPlayer.playbackParameters = PlaybackParameters(r)
-                                showRateMenu = false
-                            }
-                        )
-                    }
                     if (session.playlist.size > 1) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(if (autoPlayNext) "連続再生: ON" else "連続再生: OFF") },
-                            onClick = {
-                                autoPlayNext = !autoPlayNext
-                                showRateMenu = false
-                            }
+                        Text(
+                            "${currentIndex + 1} / ${session.playlist.size}",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelSmall
                         )
                     }
                 }
-            }
 
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = "閉じる", tint = Color.White)
+                if (session.playlist.size > 1) {
+                    IconButton(
+                        onClick = {
+                            if (currentIndex > 0) {
+                                if (exoPlayer.duration > 5_000L) {
+                                    vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
+                                }
+                                currentIndex--
+                            }
+                        },
+                        enabled = currentIndex > 0
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "前の動画", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            if (currentIndex + 1 < session.playlist.size) {
+                                if (exoPlayer.duration > 5_000L) {
+                                    vm.savePlaybackProgress(session.remoteName, currentFile.path, exoPlayer.currentPosition, exoPlayer.duration)
+                                }
+                                currentIndex++
+                            }
+                        },
+                        enabled = currentIndex + 1 < session.playlist.size
+                    ) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "次の動画", tint = Color.White)
+                    }
+                }
+
+                Box {
+                    TextButton(onClick = { showRateMenu = true }) {
+                        Text("${playbackRate}x", color = Color.White)
+                    }
+                    DropdownMenu(expanded = showRateMenu, onDismissRequest = { showRateMenu = false }) {
+                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { r ->
+                            DropdownMenuItem(
+                                text = { Text("${r}x") },
+                                onClick = {
+                                    playbackRate = r
+                                    exoPlayer.playbackParameters = PlaybackParameters(r)
+                                    showRateMenu = false
+                                }
+                            )
+                        }
+                        if (session.playlist.size > 1) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(if (autoPlayNext) "連続再生: ON" else "連続再生: OFF") },
+                                onClick = {
+                                    autoPlayNext = !autoPlayNext
+                                    showRateMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

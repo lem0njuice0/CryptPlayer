@@ -19,6 +19,7 @@ private final class VideoPlaybackSession: ObservableObject {
     @Published var autoPlayNext: Bool = true
     var lastSavedSeconds: Double = 0
     var loadTask: Task<Void, Never>?
+    var hideChromeTask: Task<Void, Never>?
 }
 
 struct VideoPlayerView: View {
@@ -29,14 +30,12 @@ struct VideoPlayerView: View {
 
     @StateObject private var session = VideoPlaybackSession()
     @State private var player: AVPlayer?
-    @State private var playbackRate: Float = 1.0
     @State private var isLoadingTrack: Bool = false
     @State private var errorMessage: String?
+    @State private var showOverlayChrome: Bool = true
 
     @State private var timeObserver: Any?
     @State private var endObserver: NSObjectProtocol?
-
-    private static let availableRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     private var currentFile: RemoteFile? {
         item.playlist.indices.contains(session.currentIndex) ? item.playlist[session.currentIndex] : nil
@@ -61,146 +60,127 @@ struct VideoPlayerView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let player, !isLoadingTrack {
                 AVPlayerControllerRepresentable(
                     player: player,
                     updatesNowPlayingInfoCenter: !securityPrefs.hideLockScreenMetadata
                 )
                 .ignoresSafeArea()
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        revealChromeTemporarily()
+                    }
+                )
             } else {
                 ProgressView("ストリームを準備中...")
                     .tint(.white)
                     .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            // Compact top overlay toolbar
-            HStack(spacing: 10) {
-                if let file = currentFile {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(file.name)
-                            .font(.caption.weight(.semibold))
+            // Minimal, non-overlapping top chrome that auto-fades out alongside native controls.
+            // Native AVPlayerViewController handles play/pause, ±10s skip, PiP, and playback speeds.
+            if showOverlayChrome || errorMessage != nil || isLoadingTrack {
+                HStack(spacing: 10) {
+                    Button {
+                        saveCurrentProgress()
+                        cleanupPlayer()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
-                            .lineLimit(1)
-                        if item.playlist.count > 1 {
-                            Text("\(session.currentIndex + 1) / \(item.playlist.count)")
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.75))
-                        }
+                            .frame(width: 34, height: 34)
+                            .background(.ultraThinMaterial, in: Circle())
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                }
 
-                Spacer(minLength: 4)
+                    if let file = currentFile {
+                        HStack(spacing: 6) {
+                            Text(file.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if item.playlist.count > 1 {
+                                Text("(\(session.currentIndex + 1)/\(item.playlist.count))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
 
-                HStack(spacing: 8) {
+                    Spacer(minLength: 4)
+
                     if item.playlist.count > 1 {
-                        Button {
-                            playVideo(at: session.currentIndex - 1)
-                        } label: {
-                            Image(systemName: "backward.end.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 32, height: 32)
-                        }
-                        .disabled(session.currentIndex <= 0)
-                        .opacity(session.currentIndex <= 0 ? 0.35 : 1)
+                        HStack(spacing: 2) {
+                            Button {
+                                revealChromeTemporarily()
+                                playVideo(at: session.currentIndex - 1)
+                            } label: {
+                                Image(systemName: "backward.end.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 32, height: 32)
+                            }
+                            .disabled(session.currentIndex <= 0)
+                            .opacity(session.currentIndex <= 0 ? 0.35 : 1)
 
-                        Button {
-                            playVideo(at: session.currentIndex + 1)
-                        } label: {
-                            Image(systemName: "forward.end.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 32, height: 32)
-                        }
-                        .disabled(session.currentIndex + 1 >= item.playlist.count)
-                        .opacity(session.currentIndex + 1 >= item.playlist.count ? 0.35 : 1)
-                    }
+                            Button {
+                                revealChromeTemporarily()
+                                playVideo(at: session.currentIndex + 1)
+                            } label: {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 32, height: 32)
+                            }
+                            .disabled(session.currentIndex + 1 >= item.playlist.count)
+                            .opacity(session.currentIndex + 1 >= item.playlist.count ? 0.35 : 1)
 
-                    Button {
-                        skip(by: -10)
-                    } label: {
-                        Image(systemName: "gobackward.10")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                    }
-
-                    Button {
-                        skip(by: 10)
-                    } label: {
-                        Image(systemName: "goforward.10")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                    }
-
-                    Menu {
-                        Section("再生速度") {
-                            ForEach(Self.availableRates, id: \.self) { rate in
-                                Button {
-                                    setRate(rate)
-                                } label: {
-                                    HStack {
-                                        Text(formatRate(rate))
-                                        if playbackRate == rate {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
+                            Button {
+                                session.autoPlayNext.toggle()
+                                revealChromeTemporarily()
+                            } label: {
+                                Image(systemName: session.autoPlayNext ? "repeat.circle.fill" : "repeat.circle")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(session.autoPlayNext ? Color.blue : Color.white.opacity(0.7))
+                                    .frame(width: 32, height: 32)
                             }
                         }
-                        if item.playlist.count > 1 {
-                            Section("連続再生") {
-                                Button {
-                                    session.autoPlayNext.toggle()
-                                } label: {
-                                    HStack {
-                                        Text("次の動画を自動再生")
-                                        if session.autoPlayNext {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(formatRate(playbackRate))
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .frame(height: 32)
+                        .padding(.horizontal, 4)
+                        .background(.ultraThinMaterial, in: Capsule())
                     }
                 }
-                .padding(.horizontal, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-
-                Button {
-                    saveCurrentProgress()
-                    cleanupPlayer()
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 52) // Below AVPlayerViewController's top control buttons so they never overlap
+                .transition(.opacity)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
         }
+        .animation(.easeInOut(duration: 0.25), value: showOverlayChrome)
         .onAppear {
             bridge.isVideoPlaying = true
             session.currentIndex = item.initialIndex
             playVideo(at: item.initialIndex)
+            revealChromeTemporarily()
         }
         .onDisappear {
+            session.hideChromeTask?.cancel()
             saveCurrentProgress()
             cleanupPlayer()
             bridge.isVideoPlaying = false
+        }
+    }
+
+    private func revealChromeTemporarily() {
+        showOverlayChrome = true
+        session.hideChromeTask?.cancel()
+        session.hideChromeTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            showOverlayChrome = false
         }
     }
 
@@ -275,31 +255,14 @@ struct VideoPlayerView: View {
                 self.endObserver = endObs
                 self.player = avPlayer
                 self.isLoadingTrack = false
-                avPlayer.playImmediately(atRate: playbackRate)
+                avPlayer.play()
+                revealChromeTemporarily()
             } catch {
                 if Task.isCancelled { return }
                 self.errorMessage = error.localizedDescription
                 self.isLoadingTrack = false
             }
         }
-    }
-
-    private func setRate(_ rate: Float) {
-        playbackRate = rate
-        if let player, player.timeControlStatus == .playing {
-            player.rate = rate
-        }
-    }
-
-    private func skip(by seconds: Double) {
-        guard let player else { return }
-        let current = player.currentTime().seconds
-        guard current.isFinite else { return }
-        let dur = player.currentItem?.duration.seconds ?? .infinity
-        let upper = dur.isFinite ? dur : max(current + seconds, 0)
-        let target = max(0, min(current + seconds, upper))
-        let cmTime = CMTime(seconds: target, preferredTimescale: 600)
-        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func saveCurrentProgress() {
@@ -335,10 +298,6 @@ struct VideoPlayerView: View {
         try? session.setCategory(.playback, mode: .moviePlayback, options: [])
         try? session.setActive(true)
     }
-
-    private func formatRate(_ rate: Float) -> String {
-        rate == floor(rate) ? String(format: "%.1fx", rate) : String(format: "%.2gx", rate)
-    }
 }
 
 private struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
@@ -353,6 +312,14 @@ private struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = false
         controller.updatesNowPlayingInfoCenter = updatesNowPlayingInfoCenter
+        controller.speeds = [
+            AVPlaybackSpeed(rate: 0.5, localizedName: "0.5x"),
+            AVPlaybackSpeed(rate: 0.75, localizedName: "0.75x"),
+            AVPlaybackSpeed(rate: 1.0, localizedName: "1.0x"),
+            AVPlaybackSpeed(rate: 1.25, localizedName: "1.25x"),
+            AVPlaybackSpeed(rate: 1.5, localizedName: "1.5x"),
+            AVPlaybackSpeed(rate: 2.0, localizedName: "2.0x")
+        ]
         return controller
     }
 
