@@ -1,18 +1,19 @@
 package com.cryptplayer.android.viewmodel
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.cryptplayer.android.data.OfflineVault
 import com.cryptplayer.android.data.OfflineVaultEntry
 import com.cryptplayer.android.data.RcloneRepository
@@ -24,6 +25,8 @@ import com.cryptplayer.android.model.MediaKind
 import com.cryptplayer.android.model.PlaybackProgress
 import com.cryptplayer.android.model.RcloneRemote
 import com.cryptplayer.android.model.RemoteFile
+import com.cryptplayer.android.service.AudioPlaybackService
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,9 +36,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 enum class RepeatMode { OFF, ALL, ONE }
 
@@ -74,6 +82,7 @@ data class UiState(
     val playbackPositions: Map<String, PlaybackProgress> = emptyMap(),
     val appLockEnabled: Boolean = false,
     val lockGracePeriodSeconds: Int = 0,
+    val hideLockScreenMetadata: Boolean = true,
     val autoStopServerInBackground: Boolean = true,
     val cellularDataSaverEnabled: Boolean = true,
     val isOnMeteredNetwork: Boolean = false,
@@ -112,6 +121,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             playbackPositions = storage.loadPlaybackPositions(),
             appLockEnabled = storage.appLockEnabled,
             lockGracePeriodSeconds = storage.lockGracePeriodSeconds,
+            hideLockScreenMetadata = storage.hideLockScreenMetadata,
             autoStopServerInBackground = storage.autoStopServerInBackground,
             cellularDataSaverEnabled = storage.cellularDataSaverEnabled,
             allowFileMutations = storage.allowFileMutations
@@ -119,7 +129,9 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
-    private var audioPlayer: ExoPlayer? = null
+    private var audioController: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val controllerMutex = Mutex()
     private var audioOriginalQueue: List<RemoteFile> = emptyList()
     private var activeAudioUrl: String? = null
     private var audioLoadJob: Job? = null
@@ -426,6 +438,11 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         _ui.update { it.copy(lockGracePeriodSeconds = seconds) }
     }
 
+    fun setHideLockScreenMetadata(enabled: Boolean) {
+        storage.hideLockScreenMetadata = enabled
+        _ui.update { it.copy(hideLockScreenMetadata = enabled) }
+    }
+
     fun setAutoStopServerInBackground(enabled: Boolean) {
         storage.autoStopServerInBackground = enabled
         _ui.update { it.copy(autoStopServerInBackground = enabled) }
@@ -714,23 +731,29 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun showFullAudioSheet(show: Boolean) = _ui.update { it.copy(showFullAudioSheet = show) }
     fun clearError() = _ui.update { it.copy(errorMessage = null) }
 
-    // --- ExoPlayer Audio Playback ---
+    // --- Media3 MediaSessionService Audio Playback ---
 
-    private fun ensureAudioPlayer(): ExoPlayer {
-        audioPlayer?.let { return it }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10_000, 30_000, 1_500, 3_000)
-            .build()
-        val attrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-        val p = ExoPlayer.Builder(getApplication())
-            .setLoadControl(loadControl)
-            .setAudioAttributes(attrs, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-        p.addListener(object : Player.Listener {
+    private suspend fun ensureAudioController(): MediaController = controllerMutex.withLock {
+        audioController?.let { return@withLock it }
+        val app = getApplication<Application>()
+        val token = SessionToken(app, ComponentName(app, AudioPlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        controllerFuture = future
+
+        val controller = suspendCancellableCoroutine<MediaController> { cont ->
+            future.addListener(
+                {
+                    try {
+                        cont.resume(future.get())
+                    } catch (e: Exception) {
+                        cont.resumeWithException(e)
+                    }
+                },
+                ContextCompat.getMainExecutor(app)
+            )
+        }
+
+        controller.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     val cur = _ui.value.currentAudioTrack
@@ -746,8 +769,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 _ui.update { it.copy(isAudioPlaying = isPlaying) }
             }
         })
-        audioPlayer = p
-        return p
+        audioController = controller
+        controller
     }
 
     fun playAudio(track: RemoteFile, contextList: List<RemoteFile>) {
@@ -776,11 +799,22 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 repo.ensureServerHealthy(remote)
                 val url = repo.streamUrl(track) ?: return@launch
-                val p = ensureAudioPlayer()
+                val p = ensureAudioController()
                 activeAudioUrl = url
                 lastSavedAudioPosMs = 0L
 
-                p.setMediaItem(MediaItem.fromUri(url))
+                val displayTitle = if (_ui.value.hideLockScreenMetadata) "オーディオ再生中" else track.name
+                val mediaItem = MediaItem.Builder()
+                    .setUri(url)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(displayTitle)
+                            .setArtist("CryptPlayer")
+                            .build()
+                    )
+                    .build()
+
+                p.setMediaItem(mediaItem)
                 p.playbackParameters = PlaybackParameters(_ui.value.audioRate)
                 p.prepare()
 
@@ -810,7 +844,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         audioTickerJob?.cancel()
         audioTickerJob = viewModelScope.launch {
             while (isActive) {
-                val p = audioPlayer
+                val p = audioController
                 if (p != null) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.coerceAtLeast(0L)
@@ -826,7 +860,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleAudioPlayPause() {
-        val p = audioPlayer ?: return
+        val p = audioController ?: return
         if (p.isPlaying) {
             p.pause()
             persistAudioProgress()
@@ -845,12 +879,12 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun pauseAudio() {
-        audioPlayer?.pause()
+        audioController?.pause()
         persistAudioProgress()
     }
 
     fun seekAudio(positionMs: Long) {
-        val p = audioPlayer ?: return
+        val p = audioController ?: return
         val dur = p.duration.coerceAtLeast(0L)
         val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         p.seekTo(clamped)
@@ -860,7 +894,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun skipAudio(deltaMs: Long) = seekAudio(_ui.value.audioPositionMs + deltaMs)
 
     fun setAudioRate(rate: Float) {
-        audioPlayer?.playbackParameters = PlaybackParameters(rate)
+        audioController?.playbackParameters = PlaybackParameters(rate)
         _ui.update { it.copy(audioRate = rate) }
     }
 
@@ -894,7 +928,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         persistAudioProgress()
         if (!userInitiated && s.repeatMode == RepeatMode.ONE) {
             seekAudio(0L)
-            audioPlayer?.play()
+            audioController?.play()
             return
         }
         val nextIdx = when {
@@ -933,7 +967,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         persistAudioProgress()
         audioLoadJob?.cancel()
         audioTickerJob?.cancel()
-        audioPlayer?.stop()
+        audioController?.stop()
+        audioController?.clearMediaItems()
         activeAudioUrl = null
         _ui.update {
             it.copy(
@@ -951,7 +986,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private fun persistAudioProgress() {
         val track = _ui.value.currentAudioTrack ?: return
         val remoteName = _ui.value.selectedRemote?.name ?: return
-        val p = audioPlayer ?: return
+        val p = audioController ?: return
         val pos = p.currentPosition
         val dur = p.duration
         if (dur > 5_000L) {
@@ -961,9 +996,12 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         super.onCleared()
+        listDirJob?.cancel()
+        searchJob?.cancel()
         audioTickerJob?.cancel()
         audioLoadJob?.cancel()
-        audioPlayer?.release()
-        audioPlayer = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        audioController = null
     }
 }

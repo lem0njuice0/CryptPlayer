@@ -67,18 +67,15 @@ flowchart TD
 ## 主な機能
 
 ### メディアプレイヤー
-- **動画プレイヤー**: PiP（ピクチャ・イン・ピクチャ）、倍速再生（0.5x〜2.0x）、前後 10 秒スキップ、レジューム記憶、同一フォルダ内の連続再生（自動次動画遷移＋前/次切替）
-- **音声プレイヤー**: バックグラウンド再生、ミニプレイヤーバー、倍速再生（0.5x〜2.0x・ピッチ保持）、レジューム記憶、前後 15 秒スキップ（ロック画面対応）、リピート（オフ / 全曲 / 1曲）、シャッフル、スリープタイマー（15〜60分 / 曲終了後）、着信割り込み＆イヤホン抜去時の自動一時停止
+- **動画プレイヤー**: PiP（iOS）、倍速再生（0.5x〜2.0x）、前後 10 秒スキップ、レジューム記憶、同一フォルダ内の連続再生、**外部字幕（`.srt` / `.vtt`）自動検出＆表示**、**iOS（AVPlayer ＋ MobileVLCKit ハイブリッド）＆ Android（Media3 ExoPlayer）両方で MKV / WebM / AVI / FLV / WMV / MP4 / MOV 再生に対応**
+- **音声プレイヤー**: バックグラウンド再生（Android は `MediaSessionService` による長時間再生＆通知バー操作対応）、ミニプレイヤーバー、倍速再生（0.5x〜2.0x）、レジューム記憶、前後 15 秒スキップ、リピート（オフ / 全曲 / 1曲）、シャッフル、スリープタイマー、FLAC / MP3 / M4A / WAV / OGG / Opus / WMA 対応
+- **続きから再生シェルフ**: ルート画面上部に途中まで視聴した動画・音声を横スクロール表示し、ワンタップで再開
 
-### ブラウジング＆ビューア
-- **表示・並び替え**: リスト ⇄ グリッド表示切替、軽量サムネイル、ソート（名前 / サイズ / 更新日時 / 種類・昇順/降順）、レジューム進捗バー表示
-- **お気に入りタブ**: フォルダ・ファイルをワンタップで登録し、専用タブから即アクセス
-- **検索**: フォルダ内インクリメンタル検索に加え、配下フォルダを横断する**再帰検索**に対応
-- **ビューア**:
-  - **画像**: 同一フォルダ内の左右スワイプギャラリー、ピンチ＆ダブルタップズーム
-  - **テキスト**: コード・Markdown・ログ等の閲覧に加え、**アプリ内直接編集＆暗号化上書き保存**に対応
-  - **PDF / その他**: `PDFKit` 連続スクロール閲覧、`QuickLook` 一時復号プレビュー（サイズ上限保護付き）
-  - **詳細情報シート**: パス・正確なバイト数・MIME・更新日時・レジューム位置確認＆リセット
+### ブラウジング・オフライン・ビューア
+- **暗号化オフラインキャッシュ（Offline Vault）**: 機密ファイルを端末内で **AES-256-GCM 再暗号化保存**（自動有効期限 24h / 7日 / 無期限、iCloud / Android バックアップ完全除外）
+- **スマート省通信・省電力モード**: モバイル回線時はサムネイル自動取得をオフ＆先読みチャンクを自動縮小
+- **暗号化 `rclone.conf` 対応＆QR 読込**: `RCLONE_ENCRYPT_V0`（`RCLONE_CONFIG_PASS`）のメモリ内復号インポート、および iOS カメラでの QR コード読み込みに対応
+- **表示・並び替え・検索**: リスト ⇄ グリッド表示切替、軽量サムネイル、ソート、お気に入りタブ、再帰検索、画像スワイプギャラリー、テキスト閲覧（高度な機能 ON で編集可）、PDF 閲覧、詳細情報＆60 秒自動消去コピー
 
 ### ファイル管理
 - **ストリーミング暗号化アップロード**: ファイルアプリから複数選択して直接暗号化アップロード（低メモリ）
@@ -180,6 +177,7 @@ CryptPlayer/
 | ライブラリ / ツール | ライセンス | 著作権・配布元 |
 | :--- | :--- | :--- |
 | **[rclone](https://github.com/rclone/rclone)** | MIT License | Copyright (c) 2012-2026 Nick Craig-Wood & rclone contributors |
+| **[MobileVLCKit / libVLC](https://code.videolan.org/videolan/VLCKit)** | LGPL-2.1-or-later | Copyright (c) VideoLAN and VLC authors |
 | **[Go](https://go.dev/) / [gomobile](https://pkg.go.dev/golang.org/x/mobile)** | BSD-3-Clause License | Copyright (c) The Go Authors |
 | **[AndroidX / Jetpack Compose / Media3 (ExoPlayer) / Security Crypto / Biometric](https://developer.android.com/jetpack)** | Apache License 2.0 | Copyright (c) The Android Open Source Project |
 | **[Coil](https://github.com/coil-kt/coil)** | Apache License 2.0 | Copyright (c) Coil Contributors |

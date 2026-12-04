@@ -713,6 +713,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
     var pendingClearInput by remember { mutableStateOf(false) }
     var decryptPassword by remember { mutableStateOf("") }
     var showGraceMenu by remember { mutableStateOf(false) }
+    var showVaultTTLMenu by remember { mutableStateOf(false) }
 
     fun handleConfigSubmission(raw: String, clearInput: Boolean) {
         if (vm.isConfigEncrypted(raw)) {
@@ -844,6 +845,13 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     }
                     HorizontalDivider()
                     SettingSwitchRow(
+                        title = "通知・ロック画面のファイル名を隠す",
+                        subtitle = "通知バーやロック画面に復号ファイル名を表示しない",
+                        checked = ui.hideLockScreenMetadata,
+                        onCheckedChange = { vm.setHideLockScreenMetadata(it) }
+                    )
+                    HorizontalDivider()
+                    SettingSwitchRow(
                         title = "バックグラウンド時にサーバー自動停止",
                         subtitle = "再生中でない場合は復号サーバーを停止しメモリ・電力を節約",
                         checked = ui.autoStopServerInBackground,
@@ -856,6 +864,27 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         checked = ui.cellularDataSaverEnabled,
                         onCheckedChange = { vm.setCellularDataSaverEnabled(it) }
                     )
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("オフライン Vault 有効期限", style = MaterialTheme.typography.bodyMedium)
+                        Box {
+                            val ttlLabel = when (ui.vaultDefaultTTLHours) {
+                                24 -> "24時間"
+                                168 -> "7日間"
+                                else -> "無期限"
+                            }
+                            TextButton(onClick = { showVaultTTLMenu = true }) { Text(ttlLabel) }
+                            DropdownMenu(expanded = showVaultTTLMenu, onDismissRequest = { showVaultTTLMenu = false }) {
+                                DropdownMenuItem(text = { Text("24時間") }, onClick = { vm.setVaultDefaultTTLHours(24); showVaultTTLMenu = false })
+                                DropdownMenuItem(text = { Text("7日間") }, onClick = { vm.setVaultDefaultTTLHours(168); showVaultTTLMenu = false })
+                                DropdownMenuItem(text = { Text("無期限") }, onClick = { vm.setVaultDefaultTTLHours(0); showVaultTTLMenu = false })
+                            }
+                        }
+                    }
                 }
             }
 

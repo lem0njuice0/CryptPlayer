@@ -6,11 +6,16 @@ options:
   xcodeVersion: "15.4"
   createIntermediateGroups: true
 
+packages:
+  MobileVLCKitSPM:
+    url: https://github.com/showbie/MobileVLCKit-SPM
+    from: 3.6.0
+
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.0.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "3"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
@@ -48,6 +53,8 @@ targets:
       - framework: Frameworks/Librclone.xcframework
         embed: false
         link: true
+      - package: MobileVLCKitSPM
+        product: MobileVLCKit
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
       - sdk: CoreFoundation.framework
@@ -60,6 +67,9 @@ targets:
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: libbz2.tbd
+      - sdk: libc++.tbd
+      - sdk: libiconv.tbd
       - sdk: libresolv.tbd
     settings:
       base:

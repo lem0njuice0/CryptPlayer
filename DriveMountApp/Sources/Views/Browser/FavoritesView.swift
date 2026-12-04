@@ -121,8 +121,28 @@ struct FavoritesView: View {
                 }
             }
         case .audio:
-            let audios = currentRemoteFavorites.map { $0.toRemoteFile() }.filter { $0.mediaKind == .audio }
-            audioPlayer.play(track: file, in: audios.isEmpty ? [file] : audios, bridge: bridge)
+            if file.requiresVLCFallback {
+                Task {
+                    do {
+                        _ = try await bridge.ensureStreamURL(for: file)
+                        if audioPlayer.isPlaying {
+                            audioPlayer.pause()
+                        }
+                        let vlcAudios = currentRemoteFavorites.map { $0.toRemoteFile() }.filter { $0.mediaKind == .audio && $0.requiresVLCFallback }
+                        let idx = vlcAudios.firstIndex(of: file) ?? 0
+                        activeVideoItem = VideoPlaybackItem(
+                            remoteName: entry.remoteName,
+                            playlist: vlcAudios.isEmpty ? [file] : vlcAudios,
+                            initialIndex: idx
+                        )
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            } else {
+                let audios = currentRemoteFavorites.map { $0.toRemoteFile() }.filter { $0.mediaKind == .audio && !$0.requiresVLCFallback }
+                audioPlayer.play(track: file, in: audios.isEmpty ? [file] : audios, bridge: bridge)
+            }
         case .image, .pdf, .text, .other:
             activePreviewFile = file
         }

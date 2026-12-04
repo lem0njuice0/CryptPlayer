@@ -111,7 +111,7 @@ final class AudioPlayerManager: ObservableObject {
         self.bridge = bridge
         self.activeRemoteName = bridge.selectedRemote?.name ?? ""
 
-        let audioQueue = tracks.filter { $0.mediaKind == .audio }
+        let audioQueue = tracks.filter { $0.mediaKind == .audio && !$0.requiresVLCFallback }
         let baseQueue = audioQueue.contains(track) ? audioQueue : [track]
         self.originalQueue = baseQueue
 

@@ -678,7 +678,28 @@ struct FileBrowserView: View {
                 }
             }
         case .audio:
-            audioPlayer.play(track: file, in: displayedFiles, bridge: bridge)
+            if file.requiresVLCFallback {
+                Task {
+                    do {
+                        _ = try await bridge.ensureStreamURL(for: file)
+                        if audioPlayer.isPlaying {
+                            audioPlayer.pause()
+                        }
+                        let fallbackTracks = displayedFiles.filter { $0.mediaKind == .audio && $0.requiresVLCFallback }
+                        let idx = fallbackTracks.firstIndex(of: file) ?? 0
+                        activeVideoItem = VideoPlaybackItem(
+                            remoteName: remoteName,
+                            playlist: fallbackTracks.isEmpty ? [file] : fallbackTracks,
+                            initialIndex: idx,
+                            folderFiles: files
+                        )
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            } else {
+                audioPlayer.play(track: file, in: displayedFiles, bridge: bridge)
+            }
         case .image, .pdf, .text, .other:
             activePreviewFile = file
         }

@@ -34,6 +34,8 @@ struct VideoPlayerView: View {
 
     @StateObject private var session = VideoPlaybackSession()
     @State private var player: AVPlayer?
+    @State private var vlcStreamURL: URL?
+    @State private var vlcSubtitleURL: URL?
     @State private var isLoadingTrack: Bool = false
     @State private var errorMessage: String?
     @State private var showOverlayChrome: Bool = true
@@ -65,6 +67,22 @@ struct VideoPlayerView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let vlcURL = vlcStreamURL, let file = currentFile, !isLoadingTrack {
+                VLCFallbackPlayerView(
+                    file: file,
+                    remoteName: item.remoteName,
+                    streamURL: vlcURL,
+                    subtitleURL: vlcSubtitleURL,
+                    onPlaybackEnded: {
+                        if session.autoPlayNext && session.currentIndex + 1 < item.playlist.count {
+                            playVideo(at: session.currentIndex + 1)
+                        }
+                    },
+                    onTapCanvas: {
+                        revealChromeTemporarily()
+                    }
+                )
+                .id(file.id)
             } else if let player, !isLoadingTrack {
                 AVPlayerControllerRepresentable(
                     player: player,
@@ -227,6 +245,8 @@ struct VideoPlayerView: View {
         let targetFile = item.playlist[index]
         isLoadingTrack = true
         errorMessage = nil
+        vlcStreamURL = nil
+        vlcSubtitleURL = nil
         session.lastSavedSeconds = 0
         session.subtitleCues = []
         session.activeSubtitleText = nil
@@ -238,6 +258,16 @@ struct VideoPlayerView: View {
                 let url = try await bridge.ensureStreamURL(for: targetFile)
                 if Task.isCancelled { return }
                 configureAudioSessionForVideo()
+
+                // Hybrid routing: use MobileVLCKit for MKV / WebM / AVI / FLV / WMV / OGG / Opus / WMA
+                if targetFile.requiresVLCFallback {
+                    let subFile = SubtitleParser.findMatchingSubtitle(for: targetFile, in: item.folderFiles)
+                    self.vlcSubtitleURL = subFile.flatMap { bridge.streamURL(for: $0) }
+                    self.vlcStreamURL = url
+                    self.isLoadingTrack = false
+                    revealChromeTemporarily()
+                    return
+                }
 
                 // Auto-detect matching external .srt / .vtt subtitle in the same folder.
                 if let subFile = SubtitleParser.findMatchingSubtitle(for: targetFile, in: item.folderFiles),

@@ -83,10 +83,10 @@ struct RemoteFile: Identifiable, Hashable, Decodable {
         let ext = fileExtension
         let mime = mimeType.lowercased()
 
-        if ["mp4", "mov", "m4v", "mkv", "webm", "avi", "m2ts"].contains(ext) || mime.hasPrefix("video/") {
+        if ["mp4", "mov", "m4v", "mkv", "webm", "avi", "m2ts", "flv", "wmv"].contains(ext) || mime.hasPrefix("video/") {
             return .video
         }
-        if ["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "alac", "aiff"].contains(ext) || mime.hasPrefix("audio/") {
+        if ["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "alac", "aiff", "wma"].contains(ext) || mime.hasPrefix("audio/") {
             return .audio
         }
         if ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "tiff"].contains(ext) || mime.hasPrefix("image/") {
@@ -99,6 +99,10 @@ struct RemoteFile: Identifiable, Hashable, Decodable {
             return .text
         }
         return .other
+    }
+
+    var requiresVLCFallback: Bool {
+        ["mkv", "webm", "avi", "m2ts", "flv", "wmv", "ogg", "opus", "wma"].contains(fileExtension)
     }
 
     var formattedSize: String {
