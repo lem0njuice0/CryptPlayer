@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -46,7 +49,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -80,6 +86,24 @@ fun VideoPlayerOverlay(
 
     val autoPlayNextRef = rememberUpdatedState(autoPlayNext)
     val currentIndexRef = rememberUpdatedState(currentIndex)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Pause video and persist resume position when moving to background.
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                val file = session.playlist.getOrNull(currentIndexRef.value)
+                if (file != null && exoPlayer.duration > 5_000L) {
+                    vm.savePlaybackProgress(session.remoteName, file.path, exoPlayer.currentPosition, exoPlayer.duration)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -262,10 +286,17 @@ fun FilePreviewOverlay(
     var textContent by remember { mutableStateOf<String?>(null) }
     var isEditingText by remember { mutableStateOf(false) }
     var isSavingText by remember { mutableStateOf(false) }
-    var pdfPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var pdfHolder by remember { mutableStateOf<PdfDocumentHolder?>(null) }
     var isLoading by remember { mutableStateOf(file.mediaKind != MediaKind.IMAGE) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pdfHolder?.closeAndDelete()
+            pdfHolder = null
+        }
+    }
 
     val gallery = if (file.mediaKind == MediaKind.IMAGE) session.siblingImages.ifEmpty { listOf(file) } else emptyList()
     val initialIdx = gallery.indexOfFirst { it.path == file.path }.coerceAtLeast(0)
@@ -292,7 +323,8 @@ fun FilePreviewOverlay(
                 MediaKind.PDF -> {
                     if (file.size > 80L * 1024 * 1024) throw IllegalStateException("PDF上限（80MB）を超えています。")
                     val bytes = fetchBytes(url, 80L * 1024 * 1024)
-                    pdfPages = renderPdfPages(context.cacheDir, bytes)
+                    pdfHolder?.closeAndDelete()
+                    pdfHolder = openPdfDocument(context.cacheDir, bytes)
                 }
                 else -> {
                     errorMsg = "このファイル形式はアプリ内プレビューに未対応です。"
@@ -424,18 +456,16 @@ fun FilePreviewOverlay(
                     }
                 }
                 file.mediaKind == MediaKind.PDF -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF1A1A1A)),
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(pdfPages.size) { i ->
-                            Image(
-                                bitmap = pdfPages[i].asImageBitmap(),
-                                contentDescription = "Page ${i + 1}",
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth().background(Color.White)
-                            )
+                    val holder = pdfHolder
+                    if (holder != null) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().background(Color(0xFF1A1A1A)),
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(holder.pageCount, key = { it }) { pageIdx ->
+                                PdfPageRow(holder = holder, pageIndex = pageIdx)
+                            }
                         }
                     }
                 }
@@ -453,45 +483,117 @@ fun FilePreviewOverlay(
     }
 }
 
+private class PdfDocumentHolder(
+    private val tempFile: File,
+    private val pfd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer
+) {
+    val pageCount: Int = renderer.pageCount
+    private val mutex = Mutex()
+    @Volatile private var closed = false
+
+    suspend fun renderPage(index: Int, targetWidth: Int = 960): Bitmap? = mutex.withLock {
+        if (closed || index !in 0 until pageCount) return null
+        withContext(Dispatchers.IO) {
+            if (closed) return@withContext null
+            renderer.openPage(index).use { page ->
+                val scale = (targetWidth.toFloat() / page.width.coerceAtLeast(1)).coerceIn(0.5f, 2.0f)
+                val w = (page.width * scale).toInt().coerceAtLeast(1)
+                val h = (page.height * scale).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }
+        }
+    }
+
+    fun closeAndDelete() {
+        if (closed) return
+        closed = true
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        runCatching { tempFile.delete() }
+    }
+}
+
+@Composable
+private fun PdfPageRow(holder: PdfDocumentHolder, pageIndex: Int) {
+    var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(holder, pageIndex) {
+        bitmap = holder.renderPage(pageIndex)
+    }
+
+    DisposableEffect(pageIndex) {
+        onDispose {
+            bitmap?.recycle()
+            bitmap = null
+        }
+    }
+
+    val bmp = bitmap
+    if (bmp != null && !bmp.isRecycled) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "Page ${pageIndex + 1}",
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth().background(Color.White)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
 private suspend fun fetchBytes(urlString: String, maxBytes: Long): ByteArray = withContext(Dispatchers.IO) {
     val conn = URL(urlString).openConnection() as HttpURLConnection
     conn.connectTimeout = 15_000
     conn.readTimeout = 30_000
     conn.useCaches = false
     try {
-        if (conn.responseCode !in 200..299) throw IllegalStateException("読み込みに失敗しました (HTTP ${conn.responseCode})")
-        val bytes = conn.inputStream.readBytes()
-        if (bytes.size.toLong() > maxBytes) throw IllegalStateException("プレビュー上限サイズを超えています。")
-        bytes
+        if (conn.responseCode !in 200..299) {
+            throw IllegalStateException("読み込みに失敗しました (HTTP ${conn.responseCode})")
+        }
+        val contentLength = conn.contentLengthLong
+        if (contentLength > maxBytes) {
+            throw IllegalStateException("プレビュー上限サイズを超えています。")
+        }
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        conn.inputStream.use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalStateException("プレビュー上限サイズを超えています。")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        out.toByteArray()
     } finally {
         conn.disconnect()
     }
 }
 
-private suspend fun renderPdfPages(cacheDir: File, bytes: ByteArray): List<Bitmap> = withContext(Dispatchers.IO) {
+private suspend fun openPdfDocument(cacheDir: File, bytes: ByteArray): PdfDocumentHolder = withContext(Dispatchers.IO) {
     val tmp = File(cacheDir, "pdf_${UUID.randomUUID()}.pdf")
     try {
         tmp.writeBytes(bytes)
         val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
-        pfd.use {
-            val renderer = PdfRenderer(it)
-            renderer.use { r ->
-                val maxPages = minOf(r.pageCount, 40)
-                buildList {
-                    for (i in 0 until maxPages) {
-                        r.openPage(i).use { page ->
-                            val scale = (1080f / page.width.coerceAtLeast(1)).coerceIn(0.5f, 2.0f)
-                            val w = (page.width * scale).toInt().coerceAtLeast(1)
-                            val h = (page.height * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            add(bmp)
-                        }
-                    }
-                }
-            }
-        }
-    } finally {
+        val renderer = PdfRenderer(pfd)
+        PdfDocumentHolder(tmp, pfd, renderer)
+    } catch (e: Exception) {
         tmp.delete()
+        throw e
     }
 }

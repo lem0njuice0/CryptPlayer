@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.isAwaitingSystemPicker = false
         vm.onEnterForeground()
         if (isLockedState.value && !suppressAutoAuthUntilBackground) {
             triggerBiometricUnlock()
@@ -82,6 +83,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (vm.isAwaitingSystemPicker) {
+            // Do not lock or stop server while system file picker is open.
+            return
+        }
         memoryOnlyImageLoader.memoryCache?.clear()
         vm.onEnterBackground()
         suppressAutoAuthUntilBackground = false

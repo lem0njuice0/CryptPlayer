@@ -2,6 +2,7 @@ package com.cryptplayer.android.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -175,6 +176,7 @@ private fun FileBrowserScreen(
     val uploadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
+        vm.isAwaitingSystemPicker = false
         if (uris.isNotEmpty()) vm.uploadUris(uris)
     }
 
@@ -224,6 +226,7 @@ private fun FileBrowserScreen(
                                     leadingIcon = { Icon(Icons.Default.UploadFile, null) },
                                     onClick = {
                                         showAddMenu = false
+                                        vm.isAwaitingSystemPicker = true
                                         uploadLauncher.launch(arrayOf("*/*"))
                                     }
                                 )
@@ -364,9 +367,11 @@ private fun FileBrowserScreen(
                     items(displayedFiles, key = { it.path }) { file ->
                         val isFav = ui.favorites.any { it.id == "$remoteName|${file.path}" }
                         val progress = ui.playbackPositions["$remoteName|${file.path}"]?.fraction
-                        val url = if (file.mediaKind == MediaKind.IMAGE && file.size <= 12L * 1024 * 1024) {
-                            vm.repo.streamUrl(file)
-                        } else null
+                        val url = remember(ui.serverAddress, file.path) {
+                            if (file.mediaKind == MediaKind.IMAGE && file.size <= 12L * 1024 * 1024 && ui.serverAddress.isNotEmpty()) {
+                                vm.repo.streamUrl(file)
+                            } else null
+                        }
 
                         ElevatedCard(
                             modifier = Modifier
@@ -632,6 +637,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        vm.isAwaitingSystemPicker = false
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -706,7 +712,20 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         title = "生体認証 / 端末ロック",
                         subtitle = "アプリ復帰時に指紋・顔認証またはパスコードを要求",
                         checked = ui.appLockEnabled,
-                        onCheckedChange = { vm.setAppLockEnabled(it) }
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                vm.setAppLockEnabled(false)
+                            } else {
+                                val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                val canAuth = BiometricManager.from(context).canAuthenticate(authenticators)
+                                if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+                                    vm.setAppLockEnabled(true)
+                                } else {
+                                    statusMessage = "この端末では生体認証または画面ロックが設定されていないため有効化できません。"
+                                }
+                            }
+                        }
                     )
                     HorizontalDivider()
                     SettingSwitchRow(
@@ -754,6 +773,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     OutlinedButton(
                         onClick = {
                             focusManager.clearFocus()
+                            vm.isAwaitingSystemPicker = true
                             filePicker.launch(arrayOf("*/*"))
                         },
                         modifier = Modifier.fillMaxWidth()

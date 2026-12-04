@@ -111,8 +111,25 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var audioTickerJob: Job? = null
     private var lastSavedAudioPosMs: Long = 0L
 
+    @Volatile
+    var isAwaitingSystemPicker: Boolean = false
+
     init {
+        purgeEphemeralCacheFiles()
         bootstrap()
+    }
+
+    fun purgeEphemeralCacheFiles() {
+        val cacheDir = getApplication<Application>().cacheDir
+        cacheDir.listFiles()?.forEach { file ->
+            val name = file.name
+            if ((name.startsWith("up_") && name.endsWith(".tmp")) ||
+                (name.startsWith("edit_") && name.endsWith(".tmp")) ||
+                (name.startsWith("pdf_") && name.endsWith(".pdf"))
+            ) {
+                file.delete()
+            }
+        }
     }
 
     private fun bootstrap() {
@@ -207,6 +224,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun clearConfigAndData() {
         stopAudio()
         repo.wipeAll()
+        purgeEphemeralCacheFiles()
         _ui.update {
             it.copy(
                 hasConfig = false,
@@ -225,6 +243,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun onEnterBackground() {
         repo.syncRefreshedConfigIfNeeded()
+        if (isAwaitingSystemPicker) return
+        purgeEphemeralCacheFiles()
         repo.invalidateDirectoryCache()
         val s = _ui.value
         if (s.autoStopServerInBackground && !s.isAudioPlaying && s.activeVideo == null) {
