@@ -3,6 +3,7 @@ import SwiftUI
 struct FileRowView: View {
     let file: RemoteFile
     var isFavorite: Bool = false
+    var isOfflineSaved: Bool = false
     var resumeFraction: Double? = nil
     var showParentPath: Bool = false
 
@@ -35,6 +36,12 @@ struct FileRowView: View {
                         Image(systemName: "star.fill")
                             .font(.caption2)
                             .foregroundStyle(.yellow)
+                    }
+
+                    if isOfflineSaved {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
                     }
                 }
 

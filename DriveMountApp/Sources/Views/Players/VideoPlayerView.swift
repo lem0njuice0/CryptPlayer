@@ -7,6 +7,7 @@ struct VideoPlaybackItem: Identifiable {
     let remoteName: String
     let playlist: [RemoteFile]
     let initialIndex: Int
+    var folderFiles: [RemoteFile] = []
 
     var initialFile: RemoteFile {
         playlist.indices.contains(initialIndex) ? playlist[initialIndex] : playlist[0]
@@ -17,6 +18,9 @@ struct VideoPlaybackItem: Identifiable {
 private final class VideoPlaybackSession: ObservableObject {
     @Published var currentIndex: Int = 0
     @Published var autoPlayNext: Bool = true
+    @Published var subtitlesEnabled: Bool = true
+    @Published var subtitleCues: [SubtitleCue] = []
+    @Published var activeSubtitleText: String?
     var lastSavedSeconds: Double = 0
     var loadTask: Task<Void, Never>?
     var hideChromeTask: Task<Void, Never>?
@@ -79,6 +83,23 @@ struct VideoPlayerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
+            // External SRT/VTT subtitle overlay
+            if session.subtitlesEnabled, let subText = session.activeSubtitleText, !subText.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(subText)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 76)
+                }
+                .allowsHitTesting(false)
+            }
+
             // Minimal, non-overlapping top chrome that auto-fades out alongside native controls.
             // Native AVPlayerViewController handles play/pause, ±10s skip, PiP, and playback speeds.
             if showOverlayChrome || errorMessage != nil || isLoadingTrack {
@@ -113,6 +134,19 @@ struct VideoPlayerView: View {
                     }
 
                     Spacer(minLength: 4)
+
+                    if !session.subtitleCues.isEmpty {
+                        Button {
+                            session.subtitlesEnabled.toggle()
+                            revealChromeTemporarily()
+                        } label: {
+                            Image(systemName: session.subtitlesEnabled ? "captions.bubble.fill" : "captions.bubble")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(session.subtitlesEnabled ? Color.yellow : Color.white.opacity(0.75))
+                                .frame(width: 34, height: 34)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                    }
 
                     if item.playlist.count > 1 {
                         HStack(spacing: 2) {
@@ -194,6 +228,8 @@ struct VideoPlayerView: View {
         isLoadingTrack = true
         errorMessage = nil
         session.lastSavedSeconds = 0
+        session.subtitleCues = []
+        session.activeSubtitleText = nil
 
         let playbackSession = session
         playbackSession.loadTask?.cancel()
@@ -202,6 +238,19 @@ struct VideoPlayerView: View {
                 let url = try await bridge.ensureStreamURL(for: targetFile)
                 if Task.isCancelled { return }
                 configureAudioSessionForVideo()
+
+                // Auto-detect matching external .srt / .vtt subtitle in the same folder.
+                if let subFile = SubtitleParser.findMatchingSubtitle(for: targetFile, in: item.folderFiles),
+                   let subURL = bridge.streamURL(for: subFile),
+                   let subData = try? await TempCacheManager.shared.fetchPreviewData(from: subURL, maxBytes: 2 * 1024 * 1024),
+                   let subRaw = String(data: subData, encoding: .utf8) ?? String(data: subData, encoding: .shiftJIS) {
+                    let parsedCues = await Task.detached(priority: .utility) {
+                        SubtitleParser.parse(subRaw)
+                    }.value
+                    if !Task.isCancelled {
+                        playbackSession.subtitleCues = parsedCues
+                    }
+                }
 
                 let asset = AVURLAsset(url: url)
                 let playerItem = AVPlayerItem(asset: asset)
@@ -220,17 +269,26 @@ struct VideoPlayerView: View {
 
                 if Task.isCancelled { return }
 
-                let interval = CMTime(seconds: 2.0, preferredTimescale: 600)
+                let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
                 let observer = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
                     let secs = time.seconds
                     Task { @MainActor in
-                        if secs.isFinite && abs(secs - playbackSession.lastSavedSeconds) >= 10.0 {
+                        guard secs.isFinite else { return }
+                        if !playbackSession.subtitleCues.isEmpty {
+                            let nextText = SubtitleParser.activeCueText(at: secs, in: playbackSession.subtitleCues)
+                            if playbackSession.activeSubtitleText != nextText {
+                                playbackSession.activeSubtitleText = nextText
+                            }
+                        }
+                        if abs(secs - playbackSession.lastSavedSeconds) >= 10.0 {
                             if let dur = avPlayer.currentItem?.duration.seconds, dur.isFinite, dur > 5 {
                                 SecureStateStore.shared.savePlaybackProgress(
                                     remoteName: item.remoteName,
                                     path: targetFile.path,
                                     position: secs,
-                                    duration: dur
+                                    duration: dur,
+                                    fileName: targetFile.name,
+                                    mediaKind: .video
                                 )
                                 playbackSession.lastSavedSeconds = secs
                             }

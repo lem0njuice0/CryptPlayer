@@ -406,10 +406,12 @@ private fun FileBrowserScreen(
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(displayedFiles, key = { it.path }) { file ->
                         val isFav = ui.favorites.any { it.id == "$remoteName|${file.path}" }
+                        val isOffline = !file.isDir && ui.offlineEntries.any { it.id == "$remoteName|${file.path}" && !it.isExpired }
                         val progress = ui.playbackPositions["$remoteName|${file.path}"]?.fraction
                         FileRowItem(
                             file = file,
                             isFavorite = isFav,
+                            isOfflineSaved = isOffline,
                             resumeFraction = progress,
                             onClick = { vm.openFile(file, displayedFiles) },
                             onLongClick = { contextTarget = file }
@@ -523,6 +525,17 @@ private fun FileBrowserScreen(
                             contextTarget = null
                         }
                     )
+                    if (!target.isDir) {
+                        val isOffline = ui.offlineEntries.any { it.id == "$remoteName|${target.path}" && !it.isExpired }
+                        ListItem(
+                            headlineContent = { Text(if (isOffline) "オフライン保存を削除" else "オフライン保存（AES暗号化）") },
+                            leadingContent = { Icon(if (isOffline) Icons.Default.DeleteOutline else Icons.Default.DownloadForOffline, null) },
+                            modifier = Modifier.clickable {
+                                if (isOffline) vm.removeFromOfflineVault(target) else vm.saveToOfflineVault(target)
+                                contextTarget = null
+                            }
+                        )
+                    }
                     if (ui.allowFileMutations) {
                         ListItem(
                             headlineContent = { Text("名前を変更") },
@@ -911,6 +924,18 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                 }
             }
 
+            if (ui.offlineEntries.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = {
+                        vm.wipeOfflineVault()
+                        statusMessage = "暗号化オフライン Vault のデータをすべて削除しました。"
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("オフライン Vault を空にする (${ui.offlineEntries.size}件)")
+                }
+            }
+
             if (ui.hasConfig) {
                 OutlinedButton(
                     onClick = { showClearConfirm = true },
@@ -1008,6 +1033,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
 private fun FileRowItem(
     file: RemoteFile,
     isFavorite: Boolean,
+    isOfflineSaved: Boolean = false,
     resumeFraction: Float?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -1042,6 +1068,10 @@ private fun FileRowItem(
                 if (isFavorite) {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Default.Star, null, tint = Color(0xFFFFC107), modifier = Modifier.size(14.dp))
+                }
+                if (isOfflineSaved) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Default.DownloadDone, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(14.dp))
                 }
             }
             Text(

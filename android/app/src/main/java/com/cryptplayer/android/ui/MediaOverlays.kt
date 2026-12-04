@@ -2,6 +2,7 @@ package com.cryptplayer.android.ui
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -39,7 +40,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -149,7 +152,31 @@ fun VideoPlayerOverlay(
         try {
             vm.repo.ensureServerHealthy(remote)
             val url = vm.repo.streamUrl(currentFile) ?: throw IllegalStateException("URL生成失敗")
-            exoPlayer.setMediaItem(MediaItem.fromUri(url))
+            val itemBuilder = MediaItem.Builder().setUri(url)
+
+            // Auto-attach matching external .srt / .vtt subtitles from the same folder
+            val baseName = currentFile.name.substringBeforeLast('.').lowercase()
+            val videoDir = currentFile.path.substringBeforeLast('/', "")
+            val subtitles = session.folderFiles.filter { f ->
+                !f.isDir &&
+                    (f.fileExtension == "srt" || f.fileExtension == "vtt") &&
+                    f.path.substringBeforeLast('/', "") == videoDir &&
+                    (f.name.substringBeforeLast('.').lowercase() == baseName ||
+                        f.name.substringBeforeLast('.').lowercase().startsWith("$baseName."))
+            }.mapNotNull { subFile ->
+                val subUrl = vm.repo.streamUrl(subFile) ?: return@mapNotNull null
+                val mime = if (subFile.fileExtension == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                    .setMimeType(mime)
+                    .setLabel(subFile.name)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+            }
+            if (subtitles.isNotEmpty()) {
+                itemBuilder.setSubtitleConfigurations(subtitles)
+            }
+
+            exoPlayer.setMediaItem(itemBuilder.build())
             exoPlayer.playbackParameters = PlaybackParameters(playbackRate)
             exoPlayer.prepare()
             val saved = ui.playbackPositions["${session.remoteName}|${currentFile.path}"]?.positionMs
@@ -347,17 +374,29 @@ fun FilePreviewOverlay(
         errorMsg = null
         val remote = ui.selectedRemote ?: return@LaunchedEffect
         try {
-            vm.repo.ensureServerHealthy(remote)
-            val url = vm.repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
             when (file.mediaKind) {
                 MediaKind.TEXT -> {
-                    if (file.size > 5L * 1024 * 1024) throw IllegalStateException("テキスト上限（5MB）を超えています。")
-                    val bytes = fetchBytes(url, 5L * 1024 * 1024)
+                    val offlineBytes = vm.offlineVault.decryptBytes(remote.name, file.path, 5L * 1024 * 1024)
+                    val bytes = if (offlineBytes != null) {
+                        offlineBytes
+                    } else {
+                        if (file.size > 5L * 1024 * 1024) throw IllegalStateException("テキスト上限（5MB）を超えています。")
+                        vm.repo.ensureServerHealthy(remote)
+                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                        fetchBytes(url, 5L * 1024 * 1024)
+                    }
                     textContent = bytes.toString(Charsets.UTF_8)
                 }
                 MediaKind.PDF -> {
-                    if (file.size > 80L * 1024 * 1024) throw IllegalStateException("PDF上限（80MB）を超えています。")
-                    val bytes = fetchBytes(url, 80L * 1024 * 1024)
+                    val offlineBytes = vm.offlineVault.decryptBytes(remote.name, file.path, 80L * 1024 * 1024)
+                    val bytes = if (offlineBytes != null) {
+                        offlineBytes
+                    } else {
+                        if (file.size > 80L * 1024 * 1024) throw IllegalStateException("PDF上限（80MB）を超えています。")
+                        vm.repo.ensureServerHealthy(remote)
+                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                        fetchBytes(url, 80L * 1024 * 1024)
+                    }
                     pdfHolder?.closeAndDelete()
                     pdfHolder = openPdfDocument(context.cacheDir, bytes)
                 }

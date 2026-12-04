@@ -6,6 +6,7 @@ struct FileDetailSheet: View {
 
     @EnvironmentObject private var stateStore: SecureStateStore
     @Environment(\.dismiss) private var dismiss
+    @State private var copiedNotice: Bool = false
 
     private var isFavorite: Bool {
         stateStore.isFavorite(remoteName: remoteName, path: file.path)
@@ -59,6 +60,22 @@ struct FileDetailSheet: View {
                     }
 
                     Section("クイックアクション") {
+                        Button {
+                            UIPasteboard.general.setItems(
+                                [["public.utf8-plain-text": file.path]],
+                                options: [
+                                    .expirationDate: Date().addingTimeInterval(60),
+                                    .localOnly: true
+                                ]
+                            )
+                            copiedNotice = true
+                        } label: {
+                            Label(
+                                copiedNotice ? "パスをコピーしました（60秒後自動消去）" : "パスを安全コピー（60秒後自動消去）",
+                                systemImage: copiedNotice ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                        }
+
                         Button {
                             stateStore.toggleFavorite(remoteName: remoteName, file: file)
                         } label: {

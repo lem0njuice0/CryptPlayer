@@ -215,15 +215,23 @@ struct FilePreviewView: View {
         errorMessage = nil
 
         do {
-            try validatePreviewSize(for: file)
-            let streamURL = try await bridge.ensureStreamURL(for: file)
+            let data: Data
+            if let offlineData = try? await OfflineVaultManager.shared.decryptData(remoteName: remoteName, path: file.path) {
+                data = offlineData
+            } else {
+                try validatePreviewSize(for: file)
+                let streamURL = try await bridge.ensureStreamURL(for: file)
+                let limit: Int64
+                switch file.mediaKind {
+                case .pdf: limit = TempCacheManager.PreviewLimit.pdfBytes
+                case .text: limit = TempCacheManager.PreviewLimit.textBytes
+                default: limit = TempCacheManager.PreviewLimit.quickLookBytes
+                }
+                data = try await TempCacheManager.shared.fetchPreviewData(from: streamURL, maxBytes: limit)
+            }
 
             switch file.mediaKind {
             case .pdf:
-                let data = try await TempCacheManager.shared.fetchPreviewData(
-                    from: streamURL,
-                    maxBytes: TempCacheManager.PreviewLimit.pdfBytes
-                )
                 let doc = await Task.detached(priority: .userInitiated) {
                     PDFDocument(data: data)
                 }.value
@@ -233,10 +241,6 @@ struct FilePreviewView: View {
                 self.pdfDocument = doc
 
             case .text:
-                let data = try await TempCacheManager.shared.fetchPreviewData(
-                    from: streamURL,
-                    maxBytes: TempCacheManager.PreviewLimit.textBytes
-                )
                 let text = await Task.detached(priority: .userInitiated) { () -> String in
                     if let utf8 = String(data: data, encoding: .utf8) {
                         return utf8
@@ -249,12 +253,14 @@ struct FilePreviewView: View {
                 self.textContent = text
 
             default:
-                let tempURL = try await TempCacheManager.shared.downloadToEphemeralFile(
-                    from: streamURL,
-                    fileName: file.name,
-                    maxBytes: TempCacheManager.PreviewLimit.quickLookBytes
-                )
-                self.ephemeralFileURL = tempURL
+                let fm = FileManager.default
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("CryptPlayerPreviewCache", isDirectory: true)
+                if !fm.fileExists(atPath: dir.path) {
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                }
+                let destURL = dir.appendingPathComponent("\(UUID().uuidString)_\((file.name as NSString).lastPathComponent)")
+                try data.write(to: destURL, options: [.atomic, .completeFileProtection])
+                self.ephemeralFileURL = destURL
             }
         } catch {
             self.errorMessage = error.localizedDescription
@@ -393,16 +399,22 @@ private struct ZoomableRemoteImagePage: View {
         errorMessage = nil
 
         do {
-            if file.size > TempCacheManager.PreviewLimit.imageBytes {
-                let limitStr = ByteCountFormatter.string(fromByteCount: TempCacheManager.PreviewLimit.imageBytes, countStyle: .file)
-                throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
+            let data: Data
+            if let remoteName = bridge.selectedRemote?.name,
+               let offlineData = try? await OfflineVaultManager.shared.decryptData(remoteName: remoteName, path: file.path) {
+                data = offlineData
+            } else {
+                if file.size > TempCacheManager.PreviewLimit.imageBytes {
+                    let limitStr = ByteCountFormatter.string(fromByteCount: TempCacheManager.PreviewLimit.imageBytes, countStyle: .file)
+                    throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
+                }
+                let streamURL = try await bridge.ensureStreamURL(for: file)
+                if Task.isCancelled { return }
+                data = try await TempCacheManager.shared.fetchPreviewData(
+                    from: streamURL,
+                    maxBytes: TempCacheManager.PreviewLimit.imageBytes
+                )
             }
-            let streamURL = try await bridge.ensureStreamURL(for: file)
-            if Task.isCancelled { return }
-            let data = try await TempCacheManager.shared.fetchPreviewData(
-                from: streamURL,
-                maxBytes: TempCacheManager.PreviewLimit.imageBytes
-            )
             if Task.isCancelled { return }
             let maxDimension = await MainActor.run {
                 max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2.0

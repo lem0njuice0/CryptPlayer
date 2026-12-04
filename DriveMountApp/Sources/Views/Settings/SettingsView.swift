@@ -6,10 +6,12 @@ struct SettingsView: View {
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var lockManager: AppLockManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
+    @EnvironmentObject private var offlineVault: OfflineVaultManager
 
     @State private var configInputText: String = ""
     @FocusState private var isConfigEditorFocused: Bool
     @State private var isShowingFileImporter: Bool = false
+    @State private var isShowingQRScanner: Bool = false
     @State private var isImporting: Bool = false
     @State private var alertTitle: String = ""
     @State private var alertMessage: String = ""
@@ -57,6 +59,11 @@ struct SettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             handleFileImport(result)
+        }
+        .sheet(isPresented: $isShowingQRScanner) {
+            QRScannerSheet { scanned in
+                Task { await importConfigContent(scanned, clearInputOnSuccess: false) }
+            }
         }
         .alert(alertTitle, isPresented: $isShowingAlert) {
             Button("OK", role: .cancel) {}
@@ -362,15 +369,27 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Button {
-                    isConfigEditorFocused = false
-                    isShowingFileImporter = true
-                } label: {
-                    Label("ファイルから読み込む (rclone.conf 等)", systemImage: "doc.badge.plus")
-                        .frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    Button {
+                        isConfigEditorFocused = false
+                        isShowingFileImporter = true
+                    } label: {
+                        Label("ファイル選択", systemImage: "doc.badge.plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isImporting)
+
+                    Button {
+                        isConfigEditorFocused = false
+                        isShowingQRScanner = true
+                    } label: {
+                        Label("QR 読込", systemImage: "qrcode.viewfinder")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isImporting)
                 }
-                .buttonStyle(.bordered)
-                .disabled(isImporting)
 
                 TextEditor(text: $configInputText)
                     .font(.system(.caption, design: .monospaced))
@@ -415,6 +434,29 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("セキュリティ・メンテナンス", systemImage: "shield.lefthalf.filled")
                     .font(.headline)
+
+                HStack {
+                    Text("オフライン Vault 有効期限")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("有効期限", selection: $offlineVault.defaultTTLHours) {
+                        Text("24時間").tag(24)
+                        Text("7日間").tag(168)
+                        Text("無期限").tag(0)
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                if !offlineVault.entries.isEmpty {
+                    Button {
+                        offlineVault.wipeAll()
+                        showAlert(title: "完了", message: "暗号化オフライン Vault のデータをすべて削除しました。")
+                    } label: {
+                        Label("オフライン Vault を空にする (\(offlineVault.entries.count)件 • \(offlineVault.formattedTotalSize))", systemImage: "externaldrive.badge.xmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
 
                 Button {
                     isConfigEditorFocused = false

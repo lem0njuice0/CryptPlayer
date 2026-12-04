@@ -13,6 +13,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import com.cryptplayer.android.data.OfflineVault
+import com.cryptplayer.android.data.OfflineVaultEntry
 import com.cryptplayer.android.data.RcloneRepository
 import com.cryptplayer.android.data.SecureStorage
 import com.cryptplayer.android.model.BrowserViewMode
@@ -40,7 +42,8 @@ enum class RepeatMode { OFF, ALL, ONE }
 data class VideoSession(
     val remoteName: String,
     val playlist: List<RemoteFile>,
-    val initialIndex: Int
+    val initialIndex: Int,
+    val folderFiles: List<RemoteFile> = emptyList()
 )
 
 data class PreviewSession(
@@ -66,6 +69,8 @@ data class UiState(
     val sortAscending: Boolean = true,
     val viewMode: BrowserViewMode = BrowserViewMode.LIST,
     val favorites: List<FavoriteEntry> = emptyList(),
+    val offlineEntries: List<OfflineVaultEntry> = emptyList(),
+    val vaultDefaultTTLHours: Int = 168,
     val playbackPositions: Map<String, PlaybackProgress> = emptyMap(),
     val appLockEnabled: Boolean = false,
     val lockGracePeriodSeconds: Int = 0,
@@ -94,6 +99,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     val storage = SecureStorage(application)
     val repo = RcloneRepository(storage)
+    val offlineVault = OfflineVault(application, storage)
 
     private val _ui = MutableStateFlow(
         UiState(
@@ -101,6 +107,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             sortAscending = storage.sortAscending,
             viewMode = storage.viewMode,
             favorites = storage.loadFavorites(),
+            offlineEntries = offlineVault.purgeExpired(),
+            vaultDefaultTTLHours = storage.vaultDefaultTTLHours,
             playbackPositions = storage.loadPlaybackPositions(),
             appLockEnabled = storage.appLockEnabled,
             lockGracePeriodSeconds = storage.lockGracePeriodSeconds,
@@ -267,6 +275,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         searchJob?.cancel()
         stopAudio()
         repo.wipeAll()
+        offlineVault.wipeAll()
         purgeEphemeralCacheFiles()
         _ui.update {
             it.copy(
@@ -278,6 +287,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 currentPath = "",
                 files = emptyList(),
                 favorites = emptyList(),
+                offlineEntries = emptyList(),
                 playbackPositions = emptyMap(),
                 errorMessage = null
             )
@@ -431,6 +441,40 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun setAllowFileMutations(enabled: Boolean) {
         storage.allowFileMutations = enabled
         _ui.update { it.copy(allowFileMutations = enabled) }
+    }
+
+    fun setVaultDefaultTTLHours(hours: Int) {
+        storage.vaultDefaultTTLHours = hours
+        _ui.update { it.copy(vaultDefaultTTLHours = hours) }
+    }
+
+    fun saveToOfflineVault(file: RemoteFile) {
+        val remote = _ui.value.selectedRemote ?: return
+        if (file.isDir) return
+        viewModelScope.launch {
+            _ui.update { it.copy(operationBanner = "AES-256-GCM で暗号化保存中...") }
+            try {
+                repo.ensureServerHealthy(remote)
+                val url = repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                val updated = offlineVault.saveOffline(file, remote.name, url, _ui.value.vaultDefaultTTLHours)
+                _ui.update { it.copy(offlineEntries = updated) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(errorMessage = e.message) }
+            } finally {
+                _ui.update { it.copy(operationBanner = null) }
+            }
+        }
+    }
+
+    fun removeFromOfflineVault(file: RemoteFile) {
+        val remote = _ui.value.selectedRemote ?: return
+        val updated = offlineVault.removeItem(remote.name, file.path)
+        _ui.update { it.copy(offlineEntries = updated) }
+    }
+
+    fun wipeOfflineVault() {
+        offlineVault.wipeAll()
+        _ui.update { it.copy(offlineEntries = emptyList()) }
     }
 
     // --- Favorites & Resume ---
@@ -643,7 +687,14 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 val videos = contextList.filter { it.mediaKind == MediaKind.VIDEO }
                 val idx = videos.indexOfFirst { it.path == file.path }.coerceAtLeast(0)
                 _ui.update {
-                    it.copy(activeVideo = VideoSession(remote.name, videos.ifEmpty { listOf(file) }, idx))
+                    it.copy(
+                        activeVideo = VideoSession(
+                            remoteName = remote.name,
+                            playlist = videos.ifEmpty { listOf(file) },
+                            initialIndex = idx,
+                            folderFiles = contextList
+                        )
+                    )
                 }
             }
             MediaKind.AUDIO -> playAudio(file, contextList)

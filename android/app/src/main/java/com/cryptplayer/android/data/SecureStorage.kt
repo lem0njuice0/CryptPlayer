@@ -73,6 +73,18 @@ class SecureStorage(context: Context) {
         get() = prefs.getBoolean(KEY_ALLOW_MUTATIONS, false)
         set(value) = prefs.edit().putBoolean(KEY_ALLOW_MUTATIONS, value).apply()
 
+    var vaultDefaultTTLHours: Int
+        get() = prefs.getInt(KEY_VAULT_TTL_HOURS, 168)
+        set(value) = prefs.edit().putInt(KEY_VAULT_TTL_HOURS, value).apply()
+
+    fun loadVaultIndexJson(): String? = prefs.getString(KEY_VAULT_INDEX, null)
+
+    fun saveVaultIndexJson(json: String?) {
+        val editor = prefs.edit()
+        if (json == null) editor.remove(KEY_VAULT_INDEX) else editor.putString(KEY_VAULT_INDEX, json)
+        editor.apply()
+    }
+
     var sortField: FileSortField
         get() = runCatching {
             FileSortField.valueOf(prefs.getString(KEY_SORT_FIELD, FileSortField.NAME.name) ?: FileSortField.NAME.name)
@@ -193,6 +205,8 @@ class SecureStorage(context: Context) {
         private const val KEY_AUTO_STOP_BG = "auto_stop_bg"
         private const val KEY_DATA_SAVER = "cellular_data_saver"
         private const val KEY_ALLOW_MUTATIONS = "allow_mutations"
+        private const val KEY_VAULT_TTL_HOURS = "vault_ttl_hours"
+        private const val KEY_VAULT_INDEX = "vault_index_json"
         private const val KEY_SORT_FIELD = "sort_field"
         private const val KEY_SORT_ASC = "sort_asc"
         private const val KEY_VIEW_MODE = "view_mode"

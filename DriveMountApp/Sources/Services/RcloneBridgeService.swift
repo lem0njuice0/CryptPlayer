@@ -141,6 +141,7 @@ final class RcloneBridgeService: ObservableObject {
         TempCacheManager.shared.purgeAll()
         ThumbnailCacheManager.shared.purgeAll()
         SecureStateStore.shared.wipeAll()
+        OfflineVaultManager.shared.wipeAll()
         directoryCache.removeAll()
         hasConfig = false
         remotes = []

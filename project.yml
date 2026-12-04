@@ -34,6 +34,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSFaceIDUsageDescription: "暗号化ドライブへのアクセスを保護するために Face ID を使用します。"
+        NSCameraUsageDescription: "QR コードから rclone.conf を読み込むためにカメラを使用します。"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

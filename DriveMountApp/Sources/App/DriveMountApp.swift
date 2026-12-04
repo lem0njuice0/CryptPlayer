@@ -8,6 +8,7 @@ struct DriveMountApp: App {
     @StateObject private var securityPrefs = SecurityPreferences.shared
     @StateObject private var stateStore = SecureStateStore.shared
     @StateObject private var networkMonitor = NetworkMonitor.shared
+    @StateObject private var offlineVault = OfflineVaultManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -20,6 +21,7 @@ struct DriveMountApp: App {
                     .environmentObject(securityPrefs)
                     .environmentObject(stateStore)
                     .environmentObject(networkMonitor)
+                    .environmentObject(offlineVault)
                     .blur(radius: (lockManager.isLocked || lockManager.isPrivacyShieldVisible) ? 20 : 0)
                     .allowsHitTesting(!lockManager.isLocked && !lockManager.isPrivacyShieldVisible)
 

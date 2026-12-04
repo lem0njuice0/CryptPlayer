@@ -9,6 +9,7 @@ struct FileBrowserView: View {
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @EnvironmentObject private var stateStore: SecureStateStore
+    @EnvironmentObject private var offlineVault: OfflineVaultManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var files: [RemoteFile] = []
@@ -335,6 +336,7 @@ struct FileBrowserView: View {
             Section {
                 ForEach(displayedFiles) { file in
                     let isFav = stateStore.isFavorite(remoteName: remoteName, path: file.path)
+                    let isOffline = !file.isDir && offlineVault.isSavedOffline(remoteName: remoteName, path: file.path)
                     let resume = stateStore.playbackProgress(remoteName: remoteName, path: file.path)?.fraction
 
                     Group {
@@ -355,6 +357,7 @@ struct FileBrowserView: View {
                                 FileRowView(
                                     file: file,
                                     isFavorite: isFav,
+                                    isOfflineSaved: isOffline,
                                     resumeFraction: resume,
                                     showParentPath: isRecursiveSearchActive
                                 )
@@ -580,6 +583,22 @@ struct FileBrowserView: View {
             Label(isFav ? "お気に入りから削除" : "お気に入りに追加", systemImage: isFav ? "star.slash" : "star")
         }
 
+        if !file.isDir {
+            let isOffline = offlineVault.isSavedOffline(remoteName: remoteName, path: file.path)
+            Button {
+                if isOffline {
+                    offlineVault.removeItem(remoteName: remoteName, path: file.path)
+                } else {
+                    Task { await saveToOfflineVault(file) }
+                }
+            } label: {
+                Label(
+                    isOffline ? "オフライン保存を削除" : "オフライン保存（AES暗号化）",
+                    systemImage: isOffline ? "trash.circle" : "arrow.down.circle"
+                )
+            }
+        }
+
         if securityPrefs.allowFileMutations {
             Button {
                 renameText = file.name
@@ -651,7 +670,8 @@ struct FileBrowserView: View {
                     activeVideoItem = VideoPlaybackItem(
                         remoteName: remoteName,
                         playlist: videos.isEmpty ? [file] : videos,
-                        initialIndex: idx
+                        initialIndex: idx,
+                        folderFiles: files
                     )
                 } catch {
                     errorMessage = error.localizedDescription
@@ -661,6 +681,17 @@ struct FileBrowserView: View {
             audioPlayer.play(track: file, in: displayedFiles, bridge: bridge)
         case .image, .pdf, .text, .other:
             activePreviewFile = file
+        }
+    }
+
+    private func saveToOfflineVault(_ file: RemoteFile) async {
+        operationStatusText = "AES-256-GCM で暗号化保存中..."
+        defer { operationStatusText = nil }
+        do {
+            let url = try await bridge.ensureStreamURL(for: file)
+            try await offlineVault.saveOffline(file: file, remoteName: remoteName, streamURL: url)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
