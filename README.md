@@ -1,127 +1,144 @@
 <div align="center">
   <img src="DriveMountApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="CryptPlayer App Icon" width="128" height="128" />
   <h1>CryptPlayer</h1>
-  <p><strong>iPhone 単体で完結する、高セキュリティ・省電力・マルチクラウド対応 <code>rclone crypt</code> メディアプレイヤー＆ファイルマネージャー</strong></p>
+  <p><strong>Zero-disk-exposure, power-efficient, multi-cloud <code>rclone crypt</code> media player &amp; file manager for iOS and Android</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/iOS-16.0%2B-blue?style=flat-square&logo=apple" alt="iOS 16.0+" />
+    <strong>English</strong> &nbsp;|&nbsp; <a href="README.ja.md">日本語</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/lem0njuice0/CryptPlayer/releases"><img src="https://img.shields.io/github/v/release/lem0njuice0/CryptPlayer?style=flat-square&label=Release" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/iOS-16.0%2B-007AFF?style=flat-square&logo=apple" alt="iOS 16.0+" />
     <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android" alt="Android 8.0+" />
     <img src="https://img.shields.io/badge/Engine-Go%20%2F%20rclone-00ADD8?style=flat-square&logo=go" alt="Go rclone" />
     <img src="https://img.shields.io/badge/Security-Zero--Disk%20Config-10B981?style=flat-square" alt="Zero-Disk Config" />
-    <img src="https://img.shields.io/badge/Build-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions" alt="GitHub Actions" />
   </p>
 </div>
 
 ---
 
-## 概要
+## Overview
 
-**CryptPlayer** は、PC サーバーや中継サーバーを一切使わず、iPhone 単体から Google Drive・OneDrive・Dropbox・S3・WebDAV・SMB・SFTP などの主要クラウドに直接接続し、**`rclone crypt` で暗号化された動画・音声・画像・PDF・テキストをリアルタイム復号してストリーミング再生・閲覧・管理できる** SwiftUI iOS アプリです。
+**CryptPlayer** connects your iPhone or Android device directly to major cloud storage providers (Google Drive, OneDrive, Dropbox, S3/R2, WebDAV, SMB, SFTP, pCloud, Box, MEGA, Backblaze B2) and decrypts **`rclone crypt`** encrypted videos, audio, images, PDFs, and text files **on-the-fly** — with **no relay server, no PC required, and no plaintext config on disk**.
 
-機密ファイルを扱う用途を前提に、**「ディスクに平文を残さないセキュリティ設計」**と**「バッテリー・メモリ消費を徹底的に抑える省電力アーキテクチャ」**を両立しています。
+Built from the ground up for handling sensitive encrypted backups, CryptPlayer combines **zero-trust privacy engineering** with **low-power, low-memory streaming performance**.
 
 ---
 
-## アーキテクチャ
+## Architecture
 
-```mermaid
-flowchart TD
-    Cloud["クラウドストレージ (Google Drive / OneDrive / Dropbox / S3 / WebDAV / SMB / SFTP)"]
-    Core["組み込み Go / rclone エンジン (完全インメモリ設定 / 2MiB LRU チャンクキャッシュ)"]
-    Local["ローカル HTTP サーバー (127.0.0.1 固定 / 256-bit トークン認証)"]
-    iOS["iOS アプリ (SwiftUI / AVPlayer / Keychain / Face ID)"]
-    Android["Android アプリ (Jetpack Compose / Media3 ExoPlayer / Keystore / FLAG_SECURE)"]
-
-    Cloud <-->|HTTPS / Native| Core
-    Core <-->|HTTP 206 Range| Local
-    Local <--> iOS
-    Local <--> Android
+```text
++-----------------------------------------------------------------------------+
+|  Cloud & Self-Hosted Storage (17 Pure-Go rclone Backends)                   |
+|  Google Drive | OneDrive | Dropbox | S3 / R2 | B2 | WebDAV | SMB | SFTP ... |
++-------------------------------------+---------------------------------------+
+                                      |
+                                      | HTTPS Range Request / Native Protocol
+                                      v
++-----------------------------------------------------------------------------+
+|  Embedded Go / rclone Core  (Librclone.xcframework / librclone.aar)         |
+|  - 100% In-Memory rclone.conf Storage (zero plaintext config on disk)       |
+|  - RCLONE_ENCRYPT_V0 In-Memory Decryption (RCLONE_CONFIG_PASS support)      |
+|  - 2 MiB LRU Chunk Cache (24 MiB cap) + Async Prefetch + Singleflight       |
+|  - Go Runtime Heap Cap (128 MiB) for Mobile Memory Safety                   |
++-------------------------------------+---------------------------------------+
+                                      |
+                                      | HTTP 206 Partial Content
+                                      | http://127.0.0.1:<ephemeral>/s/<256-bit token>/...
+                                      v
++-------------------------------------+---------------------------------------+
+|                           Native Client Layer                               |
++-------------------------------------+---------------------------------------+
+|  iOS (SwiftUI)                      |  Android (Jetpack Compose / M3)       |
+|  - AVPlayer + MobileVLCKit Hybrid   |  - Media3 ExoPlayer + MediaSessionSvc |
+|  - Keychain + CryptoKit OfflineVault|  - Keystore + EncryptedFile Vault     |
+|  - Face ID / Touch ID + Shield      |  - BiometricPrompt + FLAG_SECURE      |
+|  - ImageIO / PDFKit / QuickLook     |  - Memory-only Coil / PdfRenderer     |
++-------------------------------------+---------------------------------------+
 ```
 
 ---
 
-## セキュリティ＆プライバシー設計
+## Security & Privacy Design
 
-| 保護領域 | 実装内容 |
+| Layer | Protection |
 | :--- | :--- |
-| **設定ファイルのゼロディスク露出** | インポートした `rclone.conf` は iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) に暗号化保存。実行時も Go 側のカスタムインメモリ `config.Storage` で処理するため、**平文設定ファイルをディスクに一切書き出しません**。 |
-| **ローカルサーバー認証** | ストリーミングサーバーは `127.0.0.1` のみにバインドし、起動ごとに生成する **256-bit ランダムトークン**を定数時間比較で検証。パストラバーサル（`..` / NULL バイト）も拒否します。 |
-| **OAuth トークン自動同期** | rclone が更新した OAuth トークンを自動検知し、ディスクを経由せず直接 Keychain に書き戻します。 |
-| **アプリロック＆画面保護** | Face ID / Touch ID / パスコードロックに対応。マルチタスク画面切替時（`.inactive`）に即座にプライバシーシールドで画面を覆い、スナップショットへの映り込みを防ぎます。 |
-| **ロック画面プライバシーモード** | デフォルト ON。ロック画面やコントロールセンターに復号後のファイル名を表示せず、汎用ラベルに置き換えます。 |
-| **履歴・お気に入りの暗号化** | お気に入りや動画・音声の再生位置（レジューム）もすべて Keychain に暗号化保存。設定削除時に一括完全消去されます。 |
-| **完全 ephemeral 通信** | すべての HTTP 通信に `URLSessionConfiguration.ephemeral` を使用し、URLCache・Cookie・通信キャッシュをディスクに残しません。 |
+| **Zero-Disk Config Exposure** | Imported `rclone.conf` is encrypted in iOS Keychain / Android Keystore (`EncryptedSharedPreferences`). At runtime, a custom Go in-memory `config.Storage` handles all remotes and OAuth token refreshes without ever writing plaintext config to disk. |
+| **Encrypted `rclone.conf` Support** | Supports rclone-encrypted configs (`RCLONE_ENCRYPT_V0` / `RCLONE_CONFIG_PASS`), decrypting them strictly in memory during import. |
+| **Authenticated Loopback Server** | The embedded HTTP server binds exclusively to `127.0.0.1` on an ephemeral port and enforces a per-session **256-bit random token** verified in constant time, rejecting path traversal (`..`, `\`, NUL). |
+| **Backup Protection (Read-Only Default)** | File-mutating operations (upload, create folder, text edit, rename, move, delete) are **disabled by default** so encrypted backups can never be modified or deleted by accident. Power users can explicitly unlock them in Settings. |
+| **AES-256-GCM Offline Vault** | Files saved for offline access are re-encrypted locally with hardware-backed AES-256-GCM (iOS CryptoKit / Android `EncryptedFile`), excluded from cloud backups, and automatically purged after TTL expiration (24h / 7d / Never). |
+| **App Lock & Screen Protection** | Biometric / passcode lock with configurable grace period (Immediate / 1 min / 5 min), iOS app-switcher privacy blur shield, Android `FLAG_SECURE` screenshot/recents blocking, and Lock Screen filename hiding (ON by default). |
+| **Ephemeral Networking & Clipboard** | Zero HTTP disk caching (`URLSessionConfiguration.ephemeral` / `useCaches = false`), memory-only thumbnails, and local-only 60-second auto-expiring clipboard copy on iOS. |
 
 ---
 
-## 省電力・低リソース設計
+## Power & Resource Efficiency
 
-- **2MiB インメモリ LRU チャンクキャッシュ（非同期 2 チャンク先読み・Singleflight 対応）**: `AVPlayer` / `ExoPlayer` が再生開始やシーク時に発行する Range リクエストを 2MiB ブロックに統合し、裏で次の 2 チャンク（最大 4MiB）を先行取得。重複するクラウド API 通信と復号処理を削減しつつ、カクツキのない高速シークと省電力を両立します（上限 24MiB・停止時に解放）。
-- **バックグラウンド自動サーバー停止**: 音声・動画の再生中でない状態でバックグラウンドへ移行すると、ローカル復号サーバーとキャッシュを自動停止して待機電力をゼロにします（復帰時に自動再開）。
-- **Go ランタイム最適化**: `debug.SetMemoryLimit(128 MiB)` により iOS / Android のメモリ制限を回避しつつ滑らかなストリーミングを維持。
-- **インメモリ軽量サムネイル＆ダウンサンプリング**: 画像プレビュー・グリッドサムネイルは `ImageIO` で必要解像度に 1 回だけダウンサンプリング（同時取得 3 本制限・上限 24MiB・ディスク書き出しゼロ）。
-- **イベント駆動 Now Playing 更新**: 音声再生中の `MPNowPlayingInfoCenter` 更新を状態変化時のみに抑え、IPC オーバーヘッドを削減しています。
-
----
-
-## 主な機能
-
-### メディアプレイヤー
-- **動画プレイヤー**: PiP（iOS）、倍速再生（0.5x〜2.0x）、前後 10 秒スキップ、レジューム記憶、同一フォルダ内の連続再生、**外部字幕（`.srt` / `.vtt`）自動検出＆表示**、**iOS（AVPlayer ＋ MobileVLCKit ハイブリッド）＆ Android（Media3 ExoPlayer）両方で MKV / WebM / AVI / FLV / WMV / MP4 / MOV 再生に対応**
-- **音声プレイヤー**: バックグラウンド再生（Android は `MediaSessionService` による長時間再生＆通知バー操作対応）、ミニプレイヤーバー、倍速再生（0.5x〜2.0x）、レジューム記憶、前後 15 秒スキップ、リピート（オフ / 全曲 / 1曲）、シャッフル、スリープタイマー、FLAC / MP3 / M4A / WAV / OGG / Opus / WMA 対応
-- **続きから再生シェルフ**: ルート画面上部に途中まで視聴した動画・音声を横スクロール表示し、ワンタップで再開
-
-### ブラウジング・オフライン・ビューア
-- **暗号化オフラインキャッシュ（Offline Vault）**: 機密ファイルを端末内で **AES-256-GCM 再暗号化保存**（自動有効期限 24h / 7日 / 無期限、iCloud / Android バックアップ完全除外）
-- **スマート省通信・省電力モード**: モバイル回線時はサムネイル自動取得をオフ＆先読みチャンクを自動縮小
-- **暗号化 `rclone.conf` 対応＆QR 読込**: `RCLONE_ENCRYPT_V0`（`RCLONE_CONFIG_PASS`）のメモリ内復号インポート、および iOS カメラでの QR コード読み込みに対応
-- **表示・並び替え・検索**: リスト ⇄ グリッド表示切替、軽量サムネイル、ソート、お気に入りタブ、再帰検索、画像スワイプギャラリー、テキスト閲覧（高度な機能 ON で編集可）、PDF 閲覧、詳細情報＆60 秒自動消去コピー
-
-### ファイル管理
-- **ストリーミング暗号化アップロード**: ファイルアプリから複数選択して直接暗号化アップロード（低メモリ）
-- **フォルダ作成 / 名前変更 / 移動 / 削除**: ファイル・フォルダ両対応（長押しコンテキストメニュー＆スワイプ操作）
+- **2 MiB LRU Chunk Cache with Async Prefetch & Singleflight**: Coalesces small media player range probes into 2 MiB upstream reads and prefetches ahead asynchronously (concurrency capped at 2), eliminating playback stutter while minimizing cloud API calls and modem power.
+- **Smart Cellular Data & Power Saver (ON by default)**: Automatically detects cellular / metered networks to pause grid thumbnail fetching and reduce prefetch depth from 2 chunks to 1 chunk.
+- **Automatic Background Server Shutdown**: When no audio or video is actively playing in the background, the local decryption server and caches automatically shut down for zero idle battery drain.
+- **On-Demand Memory Hygiene**: Images are downsampled to display resolution via `ImageIO` / Coil (memory-only), and Android PDFs render one visible page at a time with immediate `Bitmap.recycle()`.
 
 ---
 
-## 対応クラウド＆仮想バックエンド
+## Features
 
-100% ピュア Go バックエンドを採用しているため、iOS 単体で以下すべてのリモート構成が動作します。
+### Media Playback
+- **Broad Format Support on Both Platforms**:
+  - **iOS (Hybrid Engine)**: Hardware-accelerated Apple `AVPlayer` (MP4, MOV, M4V, MP3, M4A, FLAC, WAV, AAC, ALAC) + automatic `MobileVLCKit` fallback (**MKV, WebM, AVI, FLV, WMV, M2TS, OGG, Opus, WMA**).
+  - **Android (Media3 / ExoPlayer)**: Native playback for MP4, MKV, WebM, AVI, MOV, FLAC, MP3, M4A, OGG, Opus, WAV, and more.
+- **Video Player**: PiP (iOS), playback speed (`0.5x`–`2.0x`), ±10s skip, encrypted resume playback, folder playlist auto-advance, **external `.srt` / `.vtt` subtitle auto-detection**, and auto-fading controls synced with native UI.
+- **Audio Player**: Background playback (with Android `MediaSessionService` notification & lock-screen controls), mini player bar, speed control, ±15s skip, repeat (Off / All / One), shuffle, sleep timer (iOS), and headset-unplug auto-pause.
+- **Continue Watching / Listening Shelf**: Quick horizontal cards on the home screen to jump right back into unfinished media.
 
-| カテゴリ | 対応バックエンド |
+### Browsing, Offline Vault & File Management
+- **Views & Search**: List / Grid toggle, memory-only thumbnails, sorting (Name / Size / Modified / Type), Favorites tab, and recursive subfolder search.
+- **Built-in Viewers**: Swipeable image gallery with pinch & double-tap zoom, PDF viewer, text/code viewer (with in-app encrypted editing when Advanced Mode is enabled), and file metadata inspector.
+- **Offline Vault**: Save encrypted files locally for offline viewing on flights or commutes with automatic expiration.
+- **File Management (Advanced Mode)**: Streaming encrypted upload, create folder, rename, move, and delete.
+
+---
+
+## Supported Cloud & Virtual Backends
+
+All 17 backends are 100% pure-Go and run directly on-device:
+
+| Category | Supported rclone Backends |
 | :--- | :--- |
-| **クラウドストレージ** | Google Drive (`drive`), Microsoft OneDrive (`onedrive`), Dropbox (`dropbox`), Amazon S3 / Cloudflare R2 / Wasabi / MinIO (`s3`), Backblaze B2 (`b2`), pCloud (`pcloud`), Box (`box`), MEGA (`mega`) |
-| **セルフホスト / NAS** | WebDAV / Nextcloud / ownCloud (`webdav`), SMB / CIFS (`smb`), SFTP / SSH (`sftp`) |
-| **暗号化・仮想レイヤー** | `crypt`, `alias`, `union`, `combine`, `chunker`, `compress` |
+| **Cloud Storage** | Google Drive (`drive`), Microsoft OneDrive (`onedrive`), Dropbox (`dropbox`), Amazon S3 / Cloudflare R2 / Wasabi / MinIO (`s3`), Backblaze B2 (`b2`), pCloud (`pcloud`), Box (`box`), MEGA (`mega`) |
+| **Self-Hosted / NAS** | WebDAV / Nextcloud / ownCloud (`webdav`), SMB / CIFS (`smb`), SFTP / SSH (`sftp`) |
+| **Encryption & Virtual** | `crypt`, `alias`, `union`, `combine`, `chunker`, `compress` |
 
 ---
 
-## インストール方法
+## Installation
 
-[**GitHub Releases**](https://github.com/lem0njuice0/CryptPlayer/releases) ページからビルド済みのバイナリを直接ダウンロードできます。
+Download prebuilt binaries directly from [**GitHub Releases**](https://github.com/lem0njuice0/CryptPlayer/releases).
 
 ### iOS
-1. [Releases](https://github.com/lem0njuice0/CryptPlayer/releases) から最新の **`CryptPlayer-unsigned.ipa`** をダウンロードします。
-2. **AltStore / SideStore / Sideloadly / TrollStore** 等を使用して iPhone / iPad へサイドロードしてください。
+1. Download **`CryptPlayer-unsigned.ipa`** from the latest release.
+2. Sideload onto your iPhone/iPad using **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore**.
 
 ### Android
-1. [Releases](https://github.com/lem0njuice0/CryptPlayer/releases) から最新の **`CryptPlayer-android.apk`** をダウンロードします。
-2. Android 端末で APK を開きインストールしてください（初回のみ「提供元不明のアプリ」のインストール許可が必要です）。
-   - Android 版は Media3 (ExoPlayer) 採用により **MKV / WebM / FLAC / OGG / Opus** もネイティブ再生に対応し、`FLAG_SECURE` と Android Keystore (`EncryptedSharedPreferences`) で保護されます。
+1. Download **`CryptPlayer-android.apk`** from the latest release.
+2. Open the APK on your Android device to install (allow "Install unknown apps" when prompted).
 
-### 改ざん検証（任意）
-各リリースには **`SHA256SUMS.txt`** を同梱しています。ダウンロードした IPA / APK の SHA-256 ハッシュが一致することを確認できます。
+### Verify Downloads (Optional)
+Each release includes **`SHA256SUMS.txt`** so you can verify file integrity before installing.
 
-### ソースから自分でビルドする場合（GitHub Actions）
-リポジトリを Fork し、GitHub の **Actions** タブから以下のワークフローを手動実行（`Run workflow`）またはコード変更時に自動実行することで、macOS / Android Studio なしでビルドできます。
-- iOS: `Build CryptPlayer iOS IPA`
-- Android: `Build CryptPlayer Android APK`
-- リリース公開: `v*` タグ（例: `v1.0.0`）をプッシュすると `Release CryptPlayer` が自動で IPA / APK / `SHA256SUMS.txt` を公開します。
+### Building from Source (GitHub Actions)
+Fork this repository and run the workflows under the **Actions** tab (no local macOS or Android Studio required):
+- `Build CryptPlayer iOS IPA` — builds `Librclone.xcframework` + `CryptPlayer-unsigned.ipa`
+- `Build CryptPlayer Android APK` — builds `librclone.aar` + `CryptPlayer-android.apk`
+- `Release CryptPlayer` — triggered automatically on `v*` tags to publish IPA, APK, and `SHA256SUMS.txt`
 
 ---
 
-## 使い方
+## Quick Start
 
-1. PC 等で `rclone config` を使い、クラウド＋`crypt` リモートを含む `rclone.conf` を用意します。
+1. Prepare an `rclone.conf` on your PC (both standard and `RCLONE_ENCRYPT_V0` password-encrypted configs are supported):
 
    ```ini
    [mycloud]
@@ -135,46 +152,50 @@ flowchart TD
    password2 = <rclone-obscured-salt>
    ```
 
-2. CryptPlayer を起動し、**設定**タブから `rclone.conf` をファイル選択または貼り付けて **Keychain に保存して接続** をタップします。
-3. `crypt` リモートが自動検出・選択され、`127.0.0.1` の認証付き復号サーバーが起動します。
-4. 必要に応じて設定タブの **プライバシー・省電力** から Face ID ロック等を有効にしてください。
+2. Open **CryptPlayer** → **Settings** and import `rclone.conf` via **File Picker**, **QR Code** (iOS), or **Paste**.
+3. Your `crypt` remote is automatically prioritized and mounted on `127.0.0.1` with a 256-bit session token.
+4. Enable **Biometric / Passcode Lock** in Settings for additional protection.
 
 ---
 
-## プロジェクト構成
+## Project Structure
 
 ```text
 CryptPlayer/
-├── .github/workflows/build.yml        # GitHub Actions (Librclone + Unsigned IPA CI)
-├── project.yml                        # XcodeGen プロジェクト定義
-├── PRIVACY.md                         # プライバシーポリシー
-├── go-rclone-bridge/                  # 組み込み Go / rclone ブリッジ
-│   ├── bridge.go                      # エンジン制御・バックエンド登録・暗号化アップロード
-│   ├── memconfig.go                   # 完全インメモリ rclone config.Storage 実装
-│   ├── server.go                      # 256-bit トークン認証ループバック HTTP サーバー & LRU キャッシュ
-│   └── go.mod
-└── DriveMountApp/                     # SwiftUI iOS アプリ本体
-    ├── Resources/
-    │   ├── Info.plist
-    │   └── Assets.xcassets/AppIcon.appiconset/AppIcon.png
-    └── Sources/
-        ├── App/                       # エントリポイント・プライバシーロック・タブ構成
-        ├── Models/                    # RemoteFile / RcloneRemote / AppError
-        ├── Services/                  # RcloneBridge / Keychain / SecureState / AudioPlayer / Thumbnail / AppLock
-        └── Views/                     # Browser / Favorites / Players / Settings / Components
+├── .github/workflows/
+│   ├── build.yml                 # iOS IPA CI (macOS)
+│   ├── build-android.yml         # Android APK CI (Ubuntu)
+│   └── release.yml               # Dual-platform GitHub Release CI
+├── project.yml                   # XcodeGen project definition (iOS)
+├── PRIVACY.md                    # Privacy Policy
+├── go-rclone-bridge/             # Shared Go / rclone core (iOS + Android)
+│   ├── bridge.go                 # Engine facade, 17 backends, streaming upload
+│   ├── configcrypt.go            # RCLONE_ENCRYPT_V0 in-memory config decryption
+│   ├── memconfig.go              # Zero-disk in-memory config.Storage
+│   └── server.go                 # 256-bit auth loopback server & 2MiB LRU prefetch cache
+├── DriveMountApp/                # iOS SwiftUI app
+│   ├── Resources/                # Info.plist & AppIcon
+│   └── Sources/                  # App / Models / Services / Views (AVPlayer + VLCKit)
+└── android/                      # Android Jetpack Compose app
+    └── app/src/main/java/com/cryptplayer/android/
+        ├── data/                 # SecureStorage, RcloneRepository, OfflineVault
+        ├── model/                # RemoteFile, RcloneRemote, PlaybackProgress
+        ├── service/              # AudioPlaybackService (MediaSessionService)
+        ├── ui/                   # Material 3 screens & Media3 overlays
+        └── viewmodel/            # CryptPlayerViewModel
 ```
 
 ---
 
-## プライバシー・著作権・ライセンス・免責事項
+## Privacy, Third-Party Licenses & Disclaimers
 
-### プライバシー
-- 詳細は [PRIVACY.md](PRIVACY.md) を参照してください。CryptPlayer は分析ツール・トラッキング SDK・広告・外部中継サーバーを一切含みません。
+### Privacy
+- See [PRIVACY.md](PRIVACY.md). CryptPlayer contains **zero analytics, zero tracking SDKs, zero ads, and zero relay servers**.
 
-### サードパーティ著作物・オープンソースライセンス
-本アプリは以下のオープンソースソフトウェアを使用しています。各ソフトウェアの著作権はそれぞれの著作者に帰属します。
+### Third-Party Open Source Licenses
+CryptPlayer incorporates the following open source software. Copyrights belong to their respective authors:
 
-| ライブラリ / ツール | ライセンス | 著作権・配布元 |
+| Library / Tool | License | Attribution |
 | :--- | :--- | :--- |
 | **[rclone](https://github.com/rclone/rclone)** | MIT License | Copyright (c) 2012-2026 Nick Craig-Wood & rclone contributors |
 | **[MobileVLCKit / libVLC](https://code.videolan.org/videolan/VLCKit)** | LGPL-2.1-or-later | Copyright (c) VideoLAN and VLC authors |
@@ -183,14 +204,12 @@ CryptPlayer/
 | **[Coil](https://github.com/coil-kt/coil)** | Apache License 2.0 | Copyright (c) Coil Contributors |
 | **[Kotlin](https://kotlinlang.org/)** | Apache License 2.0 | Copyright (c) JetBrains s.r.o. and Kotlin Programming Language contributors |
 
-*(iOS アプリ本体は Apple 標準フレームワークおよび組み込み `Librclone.xcframework` のみで構成されています。)*
+### Trademarks
+- Apple, iPhone, iPad, iOS, Face ID, Touch ID, and SwiftUI are trademarks of Apple Inc.
+- Android and Google Drive are trademarks of Google LLC.
+- Microsoft OneDrive, Dropbox, Amazon S3, Backblaze B2, pCloud, Box, and MEGA are trademarks or registered trademarks of their respective owners.
+- **CryptPlayer is an independent, unofficial open source project and is not affiliated with any of the above companies or the rclone project.**
 
-### 商標について
-- Apple、iPhone、iPad、iOS、Face ID、Touch ID、SwiftUI は Apple Inc. の商標です。
-- Android、Google Drive は Google LLC の商標です。
-- Microsoft OneDrive は Microsoft Corporation、Dropbox は Dropbox, Inc.、Amazon S3 は Amazon.com, Inc.、Backblaze B2 は Backblaze, Inc.、pCloud は pCloud AG、Box は Box, Inc.、MEGA は Mega Limited の商標または登録商標です。
-- **CryptPlayer は上記の各企業および rclone プロジェクトとは一切関係のない独立した非公式オープンソースプロジェクトです。**
-
-### 免責事項
-- 暗号化パスワードや `rclone.conf` のバックアップは各自の責任で安全に管理してください。本アプリの利用により生じたデータ損失その他の損害について、開発者は一切の責任を負いません。
-- バックアップ保護のため、ファイルのアップロード・編集・移動・削除機能はデフォルトでオフ（読み取り専用）になっています。高度な機能を有効化する際は十分にご注意ください。
+### Disclaimer
+- You are solely responsible for securely backing up your encryption passwords and `rclone.conf`. The developers accept no liability for data loss or damages arising from use of this software.
+- To protect encrypted backups, write/edit/delete operations are disabled by default (read-only mode). Exercise caution when enabling Advanced Mode.
