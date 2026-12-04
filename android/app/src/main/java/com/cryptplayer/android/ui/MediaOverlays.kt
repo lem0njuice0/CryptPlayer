@@ -5,7 +5,10 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -402,9 +405,28 @@ fun FilePreviewOverlay(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color.Black)
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { _, _, zoom, _ ->
-                                        scale = (scale * zoom).coerceIn(1f, 5f)
+                                .pointerInput(imgFile.path) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            scale = if (scale > 1.05f) 1f else 2.5f
+                                        }
+                                    )
+                                }
+                                .pointerInput(imgFile.path) {
+                                    // Consume only multi-touch pinch gestures so single-finger
+                                    // horizontal swipes pass straight through to HorizontalPager.
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.size >= 2) {
+                                                val zoom = event.calculateZoom()
+                                                if (zoom != 1f) {
+                                                    scale = (scale * zoom).coerceIn(1f, 5f)
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
                                     }
                                 },
                             contentAlignment = Alignment.Center

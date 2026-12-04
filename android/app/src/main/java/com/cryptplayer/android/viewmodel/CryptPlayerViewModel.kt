@@ -109,6 +109,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var activeAudioUrl: String? = null
     private var audioLoadJob: Job? = null
     private var audioTickerJob: Job? = null
+    private var listDirJob: Job? = null
+    private var searchJob: Job? = null
     private var lastSavedAudioPosMs: Long = 0L
 
     @Volatile
@@ -186,6 +188,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectRemote(remote: RcloneRemote) {
+        listDirJob?.cancel()
+        searchJob?.cancel()
         viewModelScope.launch {
             storage.saveSelectedRemote(remote.name)
             _ui.update {
@@ -222,6 +226,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun clearConfigAndData() {
+        listDirJob?.cancel()
+        searchJob?.cancel()
         stopAudio()
         repo.wipeAll()
         purgeEphemeralCacheFiles()
@@ -269,6 +275,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     // --- Navigation & Listing ---
 
     fun navigateTo(path: String) {
+        searchJob?.cancel()
         _ui.update {
             it.copy(
                 currentPath = path,
@@ -290,21 +297,30 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun loadDirectory(path: String = _ui.value.currentPath, forceRefresh: Boolean = false) {
         val remote = _ui.value.selectedRemote ?: return
-        viewModelScope.launch {
+        listDirJob?.cancel()
+        listDirJob = viewModelScope.launch {
             _ui.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val list = repo.listDirectory(remote, path, forceRefresh)
-                _ui.update { it.copy(files = list, isLoading = false) }
+                if (_ui.value.currentPath == path && _ui.value.selectedRemote?.name == remote.name) {
+                    _ui.update { it.copy(files = list, isLoading = false) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message) }
+                if (_ui.value.currentPath == path) {
+                    _ui.update { it.copy(isLoading = false, errorMessage = e.message) }
+                }
             }
         }
     }
 
     fun updateSearchQuery(query: String) {
+        if (query.isBlank()) searchJob?.cancel()
         _ui.update {
             it.copy(
                 searchQuery = query,
+                isLoading = if (query.isBlank()) false else it.isLoading,
                 isRecursiveSearch = if (query.isBlank()) false else it.isRecursiveSearch,
                 recursiveResults = if (query.isBlank()) emptyList() else it.recursiveResults
             )
@@ -314,12 +330,18 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun runRecursiveSearch() {
         val remote = _ui.value.selectedRemote ?: return
         val q = _ui.value.searchQuery.trim()
+        val basePath = _ui.value.currentPath
         if (q.isEmpty()) return
-        viewModelScope.launch {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             _ui.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val results = repo.searchRecursive(remote, q, _ui.value.currentPath)
-                _ui.update { it.copy(isRecursiveSearch = true, recursiveResults = results, isLoading = false) }
+                val results = repo.searchRecursive(remote, q, basePath)
+                if (_ui.value.currentPath == basePath && _ui.value.searchQuery.trim() == q) {
+                    _ui.update { it.copy(isRecursiveSearch = true, recursiveResults = results, isLoading = false) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(isLoading = false, errorMessage = e.message) }
             }
@@ -327,7 +349,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun disableRecursiveSearch() {
-        _ui.update { it.copy(isRecursiveSearch = false, recursiveResults = emptyList()) }
+        searchJob?.cancel()
+        _ui.update { it.copy(isLoading = false, isRecursiveSearch = false, recursiveResults = emptyList()) }
     }
 
     fun setSort(field: FileSortField) {

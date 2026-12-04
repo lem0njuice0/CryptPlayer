@@ -21,7 +21,7 @@ struct MiniAudioPlayerBar: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
 
-                        ProgressView(value: audioPlayer.duration > 0 ? audioPlayer.currentTime / audioPlayer.duration : 0)
+                        ProgressView(value: audioPlayer.duration > 0 ? min(max(audioPlayer.currentTime / audioPlayer.duration, 0), 1) : 0)
                             .tint(.pink)
                     }
 

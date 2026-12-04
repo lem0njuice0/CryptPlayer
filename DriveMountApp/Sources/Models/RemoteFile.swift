@@ -83,7 +83,7 @@ struct RemoteFile: Identifiable, Hashable, Decodable {
         let ext = fileExtension
         let mime = mimeType.lowercased()
 
-        if ["mp4", "mov", "m4v", "mkv", "webm", "avi", "ts", "m2ts"].contains(ext) || mime.hasPrefix("video/") {
+        if ["mp4", "mov", "m4v", "mkv", "webm", "avi", "m2ts"].contains(ext) || mime.hasPrefix("video/") {
             return .video
         }
         if ["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "alac", "aiff"].contains(ext) || mime.hasPrefix("audio/") {

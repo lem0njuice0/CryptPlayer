@@ -23,7 +23,18 @@ struct FilePreviewView: View {
     @State private var ephemeralFileURL: URL?
 
     // Image gallery paging state
-    @State private var selectedImageIndex: Int = 0
+    @State private var selectedImageIndex: Int
+
+    init(file: RemoteFile, siblingImages: [RemoteFile] = [], onDidModifyFile: (() -> Void)? = nil) {
+        self.file = file
+        self.siblingImages = siblingImages
+        self.onDidModifyFile = onDidModifyFile
+        if file.mediaKind == .image, let idx = siblingImages.firstIndex(of: file) {
+            self._selectedImageIndex = State(initialValue: idx)
+        } else {
+            self._selectedImageIndex = State(initialValue: 0)
+        }
+    }
 
     private var galleryImages: [RemoteFile] {
         guard file.mediaKind == .image else { return [] }
@@ -132,11 +143,6 @@ struct FilePreviewView: View {
                 Button("OK", role: .cancel) { saveNoticeMessage = nil }
             } message: {
                 Text(saveNoticeMessage ?? "")
-            }
-        }
-        .onAppear {
-            if file.mediaKind == .image {
-                selectedImageIndex = galleryImages.firstIndex(of: file) ?? 0
             }
         }
         .task {
@@ -392,21 +398,25 @@ private struct ZoomableRemoteImagePage: View {
                 throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
             }
             let streamURL = try await bridge.ensureStreamURL(for: file)
+            if Task.isCancelled { return }
             let data = try await TempCacheManager.shared.fetchPreviewData(
                 from: streamURL,
                 maxBytes: TempCacheManager.PreviewLimit.imageBytes
             )
+            if Task.isCancelled { return }
             let maxDimension = await MainActor.run {
                 max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2.0
             }
             let image = await Task.detached(priority: .userInitiated) {
                 Self.downsampleImage(data: data, maxPixelSize: maxDimension)
             }.value
+            if Task.isCancelled { return }
             guard let image else {
                 throw AppError.previewLoadFailed("画像のデコードに失敗しました。")
             }
             self.decodedImage = image
         } catch {
+            if Task.isCancelled { return }
             self.errorMessage = error.localizedDescription
         }
 
