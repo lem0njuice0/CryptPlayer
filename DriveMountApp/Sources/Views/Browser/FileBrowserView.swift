@@ -11,6 +11,7 @@ struct FileBrowserView: View {
     @EnvironmentObject private var stateStore: SecureStateStore
     @EnvironmentObject private var offlineVault: OfflineVaultManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var files: [RemoteFile] = []
     @State private var searchText: String = ""
@@ -70,7 +71,7 @@ struct FileBrowserView: View {
                 VStack(spacing: 14) {
                     ProgressView()
                         .scaleEffect(1.2)
-                    Text(isSearchingRecursively ? "サブフォルダを含めて検索中..." : "復号して読み込み中...")
+                    Text(isSearchingRecursively ? lang.t("Searching subfolders...", "サブフォルダを含めて検索中...") : lang.t("Decrypting and loading...", "復号して読み込み中..."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -104,7 +105,7 @@ struct FileBrowserView: View {
         }
         .navigationTitle(currentPath.isEmpty ? (bridge.selectedRemote?.name ?? title) : title)
         .navigationBarTitleDisplayMode(currentPath.isEmpty ? .large : .inline)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "ファイル名で検索")
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: lang.t("Search by filename", "ファイル名で検索"))
         .onChange(of: searchText) { newValue in
             if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 isRecursiveSearchActive = false
@@ -125,14 +126,14 @@ struct FileBrowserView: View {
                             Button {
                                 isShowingUploadPicker = true
                             } label: {
-                                Label("ファイルをアップロード", systemImage: "arrow.up.doc")
+                                Label(lang.t("Upload Files", "ファイルをアップロード"), systemImage: "arrow.up.doc")
                             }
 
                             Button {
                                 newFolderName = ""
                                 isShowingNewFolderAlert = true
                             } label: {
-                                Label("新規フォルダを作成", systemImage: "folder.badge.plus")
+                                Label(lang.t("New Folder", "新規フォルダを作成"), systemImage: "folder.badge.plus")
                             }
                         } label: {
                             Image(systemName: "plus")
@@ -141,18 +142,18 @@ struct FileBrowserView: View {
 
                     // View & Sort menu
                     Menu {
-                        Section("表示切替") {
+                        Section(lang.t("View", "表示切替")) {
                             Button {
                                 stateStore.viewMode = stateStore.viewMode == .list ? .grid : .list
                             } label: {
                                 Label(
-                                    stateStore.viewMode == .list ? "グリッド表示に切替" : "リスト表示に切替",
+                                    stateStore.viewMode == .list ? lang.t("Switch to Grid View", "グリッド表示に切替") : lang.t("Switch to List View", "リスト表示に切替"),
                                     systemImage: stateStore.viewMode == .list ? "square.grid.2x2" : "list.bullet"
                                 )
                             }
                         }
 
-                        Section("並び替え") {
+                        Section(lang.t("Sort By", "並び替え")) {
                             ForEach(FileSortField.allCases) { field in
                                 Button {
                                     if stateStore.sortField == field {
@@ -173,7 +174,7 @@ struct FileBrowserView: View {
                         }
 
                         if currentPath.isEmpty && bridge.remotes.count > 1 {
-                            Section("リモート切替") {
+                            Section(lang.t("Switch Remote", "リモート切替")) {
                                 ForEach(bridge.remotes) { remote in
                                     Button {
                                         Task {
@@ -212,69 +213,69 @@ struct FileBrowserView: View {
         ) { result in
             handleUploadSelection(result)
         }
-        .alert("新規フォルダ作成", isPresented: $isShowingNewFolderAlert) {
-            TextField("フォルダ名", text: $newFolderName)
+        .alert(lang.t("New Folder", "新規フォルダ作成"), isPresented: $isShowingNewFolderAlert) {
+            TextField(lang.t("Folder name", "フォルダ名"), text: $newFolderName)
                 .autocorrectionDisabled(true)
-            Button("作成") {
+            Button(lang.t("Create", "作成")) {
                 let name = newFolderName
                 Task { await createNewFolder(named: name) }
             }
-            Button("キャンセル", role: .cancel) {}
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) {}
         } message: {
-            Text("現在のフォルダ内に暗号化フォルダを作成します。")
+            Text(lang.t("Create a new encrypted folder in the current directory.", "現在のフォルダ内に暗号化フォルダを作成します。"))
         }
-        .alert("名前の変更", isPresented: Binding(
+        .alert(lang.t("Rename", "名前の変更"), isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } }
         )) {
-            TextField("新しい名前", text: $renameText)
+            TextField(lang.t("New name", "新しい名前"), text: $renameText)
                 .autocorrectionDisabled(true)
-            Button("変更") {
+            Button(lang.t("Rename", "変更")) {
                 if let target = renameTarget {
                     let newName = renameText
                     renameTarget = nil
                     Task { await performRename(target, newName: newName) }
                 }
             }
-            Button("キャンセル", role: .cancel) { renameTarget = nil }
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) { renameTarget = nil }
         }
-        .alert("移動先パス", isPresented: Binding(
+        .alert(lang.t("Destination Path", "移動先パス"), isPresented: Binding(
             get: { moveTarget != nil },
             set: { if !$0 { moveTarget = nil } }
         )) {
-            TextField("例: Archive/2026", text: $moveDestinationPath)
+            TextField(lang.t("e.g. Archive/2026", "例: Archive/2026"), text: $moveDestinationPath)
                 .autocorrectionDisabled(true)
-            Button("移動") {
+            Button(lang.t("Move", "移動")) {
                 if let target = moveTarget {
                     let destDir = moveDestinationPath
                     moveTarget = nil
                     Task { await performMove(target, toDirectory: destDir) }
                 }
             }
-            Button("キャンセル", role: .cancel) { moveTarget = nil }
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) { moveTarget = nil }
         } message: {
-            Text("移動先フォルダの相対パスを入力してください（ルートへ移動する場合は空欄）。")
+            Text(lang.t("Enter the relative destination folder path (leave blank to move to root).", "移動先フォルダの相対パスを入力してください（ルートへ移動する場合は空欄）。"))
         }
         .confirmationDialog(
-            "「\(deleteTarget?.name ?? "")」を削除しますか？",
+            lang.t("Delete \"\(deleteTarget?.name ?? "")\"?", "「\(deleteTarget?.name ?? "")」を削除しますか？"),
             isPresented: Binding(
                 get: { deleteTarget != nil },
                 set: { if !$0 { deleteTarget = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("完全に削除", role: .destructive) {
+            Button(lang.t("Delete Permanently", "完全に削除"), role: .destructive) {
                 if let target = deleteTarget {
                     deleteTarget = nil
                     Task { await performDelete(target) }
                 }
             }
-            Button("キャンセル", role: .cancel) { deleteTarget = nil }
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) { deleteTarget = nil }
         } message: {
             if deleteTarget?.isDir == true {
-                Text("フォルダ内のすべてのファイルも完全に削除されます。")
+                Text(lang.t("All files inside this folder will also be permanently deleted.", "フォルダ内のすべてのファイルも完全に削除されます。"))
             } else {
-                Text("リモート上の暗号化ファイルが削除されます。")
+                Text(lang.t("The encrypted file on the remote will be permanently deleted.", "リモート上の暗号化ファイルが削除されます。"))
             }
         }
         .fullScreenCover(item: $activeVideoItem) { item in
@@ -298,7 +299,7 @@ struct FileBrowserView: View {
             FileDetailSheet(file: file, remoteName: remoteName)
                 .environmentObject(stateStore)
         }
-        .alert("エラー", isPresented: Binding(
+        .alert(lang.t("Error", "エラー"), isPresented: Binding(
             get: { errorMessage != nil && !files.isEmpty },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -320,7 +321,7 @@ struct FileBrowserView: View {
     private var listContentView: some View {
         List {
             if !continueItems.isEmpty {
-                Section("続きから再生") {
+                Section(lang.t("Continue Watching / Listening", "続きから再生")) {
                     continueShelfView
                         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                         .listRowBackground(Color.clear)
@@ -372,7 +373,7 @@ struct FileBrowserView: View {
                         Button {
                             stateStore.toggleFavorite(remoteName: remoteName, file: file)
                         } label: {
-                            Label(isFav ? "解除" : "お気に入り", systemImage: isFav ? "star.slash" : "star.fill")
+                            Label(isFav ? lang.t("Unfavorite", "解除") : lang.t("Favorite", "お気に入り"), systemImage: isFav ? "star.slash" : "star.fill")
                         }
                         .tint(.yellow)
                     }
@@ -381,7 +382,7 @@ struct FileBrowserView: View {
                             Button(role: .destructive) {
                                 deleteTarget = file
                             } label: {
-                                Label("削除", systemImage: "trash")
+                                Label(lang.t("Delete", "削除"), systemImage: "trash")
                             }
                         }
                     }
@@ -407,7 +408,7 @@ struct FileBrowserView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if !continueItems.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("続きから再生")
+                        Text(lang.t("Continue Watching / Listening", "続きから再生"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
@@ -510,7 +511,7 @@ struct FileBrowserView: View {
                         Button(role: .destructive) {
                             stateStore.clearPlaybackProgress(remoteName: entry.remoteName, path: entry.path)
                         } label: {
-                            Label("続きから再生から削除", systemImage: "xmark.circle")
+                            Label(lang.t("Remove from Continue", "続きから再生から削除"), systemImage: "xmark.circle")
                         }
                     }
                 }
@@ -534,12 +535,12 @@ struct FileBrowserView: View {
                 Circle()
                     .fill(bridge.serverState.isRunning ? Color.green : Color.orange)
                     .frame(width: 8, height: 8)
-                Text("\(remote.name) (\(remote.displayBadge)) • \(displayedFiles.count) 件")
+                Text(lang.t("\(remote.name) (\(remote.displayBadge)) • \(displayedFiles.count) items", "\(remote.name) (\(remote.displayBadge)) • \(displayedFiles.count) 件"))
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
         } else {
-            Text("\(displayedFiles.count) 件")
+            Text(lang.t("\(displayedFiles.count) items", "\(displayedFiles.count) 件"))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -548,7 +549,7 @@ struct FileBrowserView: View {
     private var recursiveSearchBanner: some View {
         HStack {
             Label(
-                isRecursiveSearchActive ? "サブフォルダ横断検索中" : "現在のフォルダ内のみ検索中",
+                isRecursiveSearchActive ? lang.t("Searching across subfolders", "サブフォルダ横断検索中") : lang.t("Searching current folder only", "現在のフォルダ内のみ検索中"),
                 systemImage: isRecursiveSearchActive ? "folder.badge.questionmark" : "magnifyingglass"
             )
             .font(.caption)
@@ -556,7 +557,7 @@ struct FileBrowserView: View {
 
             Spacer()
 
-            Button(isRecursiveSearchActive ? "このフォルダのみ" : "サブフォルダも検索") {
+            Button(isRecursiveSearchActive ? lang.t("This folder only", "このフォルダのみ") : lang.t("Include subfolders", "サブフォルダも検索")) {
                 if isRecursiveSearchActive {
                     isRecursiveSearchActive = false
                     recursiveResults = []
@@ -574,13 +575,13 @@ struct FileBrowserView: View {
         Button {
             detailTargetFile = file
         } label: {
-            Label("詳細情報", systemImage: "info.circle")
+            Label(lang.t("Details", "詳細情報"), systemImage: "info.circle")
         }
 
         Button {
             stateStore.toggleFavorite(remoteName: remoteName, file: file)
         } label: {
-            Label(isFav ? "お気に入りから削除" : "お気に入りに追加", systemImage: isFav ? "star.slash" : "star")
+            Label(isFav ? lang.t("Remove from Favorites", "お気に入りから削除") : lang.t("Add to Favorites", "お気に入りに追加"), systemImage: isFav ? "star.slash" : "star")
         }
 
         if !file.isDir {
@@ -593,7 +594,7 @@ struct FileBrowserView: View {
                 }
             } label: {
                 Label(
-                    isOffline ? "オフライン保存を削除" : "オフライン保存（AES暗号化）",
+                    isOffline ? lang.t("Remove Offline Copy", "オフライン保存を削除") : lang.t("Save Offline (AES Encrypted)", "オフライン保存（AES暗号化）"),
                     systemImage: isOffline ? "trash.circle" : "arrow.down.circle"
                 )
             }
@@ -604,14 +605,14 @@ struct FileBrowserView: View {
                 renameText = file.name
                 renameTarget = file
             } label: {
-                Label("名前を変更", systemImage: "pencil")
+                Label(lang.t("Rename", "名前を変更"), systemImage: "pencil")
             }
 
             Button {
                 moveDestinationPath = (file.path as NSString).deletingLastPathComponent
                 moveTarget = file
             } label: {
-                Label("移動...", systemImage: "folder")
+                Label(lang.t("Move...", "移動..."), systemImage: "folder")
             }
 
             Divider()
@@ -619,7 +620,7 @@ struct FileBrowserView: View {
             Button(role: .destructive) {
                 deleteTarget = file
             } label: {
-                Label("削除", systemImage: "trash")
+                Label(lang.t("Delete", "削除"), systemImage: "trash")
             }
         }
     }
@@ -706,7 +707,7 @@ struct FileBrowserView: View {
     }
 
     private func saveToOfflineVault(_ file: RemoteFile) async {
-        operationStatusText = "AES-256-GCM で暗号化保存中..."
+        operationStatusText = lang.t("Encrypting & saving with AES-256-GCM...", "AES-256-GCM で暗号化保存中...")
         defer { operationStatusText = nil }
         do {
             let url = try await bridge.ensureStreamURL(for: file)
@@ -721,7 +722,7 @@ struct FileBrowserView: View {
         guard !cleanName.isEmpty else { return }
         let fullPath = currentPath.isEmpty ? cleanName : "\(currentPath)/\(cleanName)"
 
-        operationStatusText = "フォルダを作成中..."
+        operationStatusText = lang.t("Creating folder...", "フォルダを作成中...")
         defer { operationStatusText = nil }
 
         do {
@@ -738,7 +739,7 @@ struct FileBrowserView: View {
         let parent = (file.path as NSString).deletingLastPathComponent
         let newPath = parent.isEmpty ? cleanName : "\(parent)/\(cleanName)"
 
-        operationStatusText = "名前を変更中..."
+        operationStatusText = lang.t("Renaming...", "名前を変更中...")
         defer { operationStatusText = nil }
 
         do {
@@ -755,7 +756,7 @@ struct FileBrowserView: View {
         let newPath = cleanDir.isEmpty ? file.name : "\(cleanDir)/\(file.name)"
         guard newPath != file.path else { return }
 
-        operationStatusText = "移動中..."
+        operationStatusText = lang.t("Moving...", "移動中...")
         defer { operationStatusText = nil }
 
         do {
@@ -768,7 +769,7 @@ struct FileBrowserView: View {
     }
 
     private func performDelete(_ file: RemoteFile) async {
-        operationStatusText = "削除中..."
+        operationStatusText = lang.t("Deleting...", "削除中...")
         defer { operationStatusText = nil }
 
         do {
@@ -785,11 +786,11 @@ struct FileBrowserView: View {
         case .success(let urls):
             guard !urls.isEmpty else { return }
             Task {
-                operationStatusText = "暗号化アップロード中 (0/\(urls.count))..."
+                operationStatusText = lang.t("Encrypting & uploading (0/\(urls.count))...", "暗号化アップロード中 (0/\(urls.count))...")
                 defer { operationStatusText = nil }
 
                 for (index, url) in urls.enumerated() {
-                    operationStatusText = "暗号化アップロード中 (\(index + 1)/\(urls.count))..."
+                    operationStatusText = lang.t("Encrypting & uploading (\(index + 1)/\(urls.count))...", "暗号化アップロード中 (\(index + 1)/\(urls.count))...")
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer {
                         if accessed { url.stopAccessingSecurityScopedResource() }
@@ -799,7 +800,7 @@ struct FileBrowserView: View {
                     do {
                         try await bridge.uploadFile(from: url, toRemotePath: remotePath)
                     } catch {
-                        errorMessage = "\(fileName) のアップロードに失敗: \(error.localizedDescription)"
+                        errorMessage = lang.t("Failed to upload \(fileName): \(error.localizedDescription)", "\(fileName) のアップロードに失敗: \(error.localizedDescription)")
                         break
                     }
                 }
@@ -819,10 +820,10 @@ struct FileBrowserView: View {
                     .font(.system(size: 46))
                     .foregroundStyle(.blue)
 
-                Text("rclone.conf が未設定です")
+                Text(lang.t("rclone.conf Not Configured", "rclone.conf が未設定です"))
                     .font(.title3.weight(.semibold))
 
-                Text("「設定」タブから rclone.conf を貼り付けるかインポートすると、Google Drive 上の crypt 暗号化ファイルを直接復号して閲覧・再生できます。")
+                Text(lang.t("Paste or import your rclone.conf from the Settings tab to stream and browse encrypted cloud files directly.", "「設定」タブから rclone.conf を貼り付けるかインポートすると、クラウド上の crypt 暗号化ファイルを直接復号して閲覧・再生できます。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -839,19 +840,19 @@ struct FileBrowserView: View {
                     .font(.system(size: 40))
                     .foregroundStyle(.secondary)
 
-                Text(searchText.isEmpty ? "ファイルがありません" : "一致するファイルがありません")
+                Text(searchText.isEmpty ? lang.t("No files here", "ファイルがありません") : lang.t("No matching files", "一致するファイルがありません"))
                     .font(.headline)
 
                 if !searchText.isEmpty && !isRecursiveSearchActive {
                     Button {
                         Task { await runRecursiveSearch() }
                     } label: {
-                        Label("サブフォルダも含めて検索", systemImage: "folder.badge.questionmark")
+                        Label(lang.t("Search Subfolders Too", "サブフォルダも含めて検索"), systemImage: "folder.badge.questionmark")
                     }
                     .buttonStyle(.borderedProminent)
                 } else if searchText.isEmpty {
                     HStack(spacing: 12) {
-                        Button("再読み込み") {
+                        Button(lang.t("Reload", "再読み込み")) {
                             Task { await loadDirectory(forceRefresh: true) }
                         }
                         .buttonStyle(.bordered)
@@ -860,7 +861,7 @@ struct FileBrowserView: View {
                             Button {
                                 isShowingUploadPicker = true
                             } label: {
-                                Label("アップロード", systemImage: "arrow.up.doc")
+                                Label(lang.t("Upload", "アップロード"), systemImage: "arrow.up.doc")
                             }
                             .buttonStyle(.borderedProminent)
                         }
@@ -879,7 +880,7 @@ struct FileBrowserView: View {
                     .font(.system(size: 40))
                     .foregroundStyle(.orange)
 
-                Text("読み込みに失敗しました")
+                Text(lang.t("Failed to Load", "読み込みに失敗しました"))
                     .font(.headline)
 
                 Text(message)
@@ -893,7 +894,7 @@ struct FileBrowserView: View {
                         await loadDirectory(forceRefresh: true)
                     }
                 } label: {
-                    Label("再試行", systemImage: "arrow.clockwise")
+                    Label(lang.t("Retry", "再試行"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.borderedProminent)
             }

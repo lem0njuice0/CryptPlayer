@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.cryptplayer.android.model.AppLanguage
 import com.cryptplayer.android.model.BrowserViewMode
 import com.cryptplayer.android.model.FavoriteEntry
 import com.cryptplayer.android.model.FileSortField
@@ -49,6 +50,10 @@ class SecureStorage(context: Context) {
     fun loadSelectedRemote(): String? = prefs.getString(KEY_SELECTED_REMOTE, null)
 
     // --- Security & Power Preferences ---
+
+    var appLanguage: AppLanguage
+        get() = AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.EN.code))
+        set(value) = prefs.edit().putString(KEY_APP_LANGUAGE, value.code).apply()
 
     var appLockEnabled: Boolean
         get() = prefs.getBoolean(KEY_APP_LOCK, false)
@@ -205,6 +210,7 @@ class SecureStorage(context: Context) {
     companion object {
         private const val KEY_RCLONE_CONF = "rclone_conf"
         private const val KEY_SELECTED_REMOTE = "selected_remote"
+        private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_LOCK_GRACE_SEC = "lock_grace_sec"
         private const val KEY_HIDE_METADATA = "hide_lock_screen_metadata"

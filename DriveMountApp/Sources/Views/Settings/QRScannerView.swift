@@ -4,6 +4,7 @@ import SwiftUI
 struct QRScannerSheet: View {
     let onScanned: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
     @State private var cameraError: String?
 
     var body: some View {
@@ -36,7 +37,7 @@ struct QRScannerSheet: View {
 
                     VStack {
                         Spacer()
-                        Text("PC 画面などに表示した rclone.conf の QR コードを枠内に合わせてください")
+                        Text(lang.t("Align the rclone.conf QR code displayed on your PC within the frame", "PC 画面などに表示した rclone.conf の QR コードを枠内に合わせてください"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
@@ -47,11 +48,11 @@ struct QRScannerSheet: View {
                     }
                 }
             }
-            .navigationTitle("QR コード読み込み")
+            .navigationTitle(lang.t("Scan QR Code", "QR コード読み込み"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("閉じる") { dismiss() }
+                    Button(lang.t("Close", "閉じる")) { dismiss() }
                 }
             }
         }
@@ -85,18 +86,18 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         view.backgroundColor = .black
 
         guard let device = AVCaptureDevice.default(for: .video) else {
-            onError?("カメラが利用できません。")
+            onError?(L10n.t("Camera is unavailable.", "カメラが利用できません。"))
             return
         }
         guard let input = try? AVCaptureDeviceInput(device: device), captureSession.canAddInput(input) else {
-            onError?("カメラへのアクセス権限を確認してください。")
+            onError?(L10n.t("Please check camera permissions in Settings.", "カメラへのアクセス権限を確認してください。"))
             return
         }
         captureSession.addInput(input)
 
         let output = AVCaptureMetadataOutput()
         guard captureSession.canAddOutput(output) else {
-            onError?("QR コード読み取りを初期化できませんでした。")
+            onError?(L10n.t("Failed to initialize QR code scanner.", "QR コード読み取りを初期化できませんでした。"))
             return
         }
         captureSession.addOutput(output)

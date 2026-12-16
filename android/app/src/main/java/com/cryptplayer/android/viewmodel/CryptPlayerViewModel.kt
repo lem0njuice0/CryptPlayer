@@ -18,9 +18,11 @@ import com.cryptplayer.android.data.OfflineVault
 import com.cryptplayer.android.data.OfflineVaultEntry
 import com.cryptplayer.android.data.RcloneRepository
 import com.cryptplayer.android.data.SecureStorage
+import com.cryptplayer.android.model.AppLanguage
 import com.cryptplayer.android.model.BrowserViewMode
 import com.cryptplayer.android.model.FavoriteEntry
 import com.cryptplayer.android.model.FileSortField
+import com.cryptplayer.android.model.L10n
 import com.cryptplayer.android.model.MediaKind
 import com.cryptplayer.android.model.PlaybackProgress
 import com.cryptplayer.android.model.RcloneRemote
@@ -80,6 +82,7 @@ data class UiState(
     val offlineEntries: List<OfflineVaultEntry> = emptyList(),
     val vaultDefaultTTLHours: Int = 168,
     val playbackPositions: Map<String, PlaybackProgress> = emptyMap(),
+    val appLanguage: AppLanguage = AppLanguage.EN,
     val appLockEnabled: Boolean = false,
     val lockGracePeriodSeconds: Int = 0,
     val hideLockScreenMetadata: Boolean = true,
@@ -119,6 +122,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             offlineEntries = offlineVault.purgeExpired(),
             vaultDefaultTTLHours = storage.vaultDefaultTTLHours,
             playbackPositions = storage.loadPlaybackPositions(),
+            appLanguage = storage.appLanguage.also { L10n.current = it },
             appLockEnabled = storage.appLockEnabled,
             lockGracePeriodSeconds = storage.lockGracePeriodSeconds,
             hideLockScreenMetadata = storage.hideLockScreenMetadata,
@@ -171,7 +175,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 val err = applyConfigInternal(plain, persist = true)
                 if (err == null) onSuccess() else onError(err)
             } catch (e: Exception) {
-                val msg = e.message ?: "復号に失敗しました。"
+                val msg = e.message ?: L10n.t("Decryption failed.", "復号に失敗しました。")
                 _ui.update { it.copy(errorMessage = msg) }
                 onError(msg)
             }
@@ -205,7 +209,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun importConfig(content: String, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) {
-            onError("rclone.conf の内容が空です。")
+            onError(L10n.t("rclone.conf is empty.", "rclone.conf の内容が空です。"))
             return
         }
         viewModelScope.launch {
@@ -238,7 +242,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
             loadDirectory("", forceRefresh = true)
             null
         } catch (e: Exception) {
-            val msg = e.message ?: "設定の読み込みに失敗しました。"
+            val msg = e.message ?: L10n.t("Failed to load configuration.", "設定の読み込みに失敗しました。")
             _ui.update { it.copy(errorMessage = msg) }
             msg
         }
@@ -428,6 +432,12 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     // --- Preferences ---
 
+    fun setAppLanguage(language: AppLanguage) {
+        storage.appLanguage = language
+        L10n.current = language
+        _ui.update { it.copy(appLanguage = language) }
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
         storage.appLockEnabled = enabled
         _ui.update { it.copy(appLockEnabled = enabled) }
@@ -469,10 +479,10 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val remote = _ui.value.selectedRemote ?: return
         if (file.isDir) return
         viewModelScope.launch {
-            _ui.update { it.copy(operationBanner = "AES-256-GCM で暗号化保存中...") }
+            _ui.update { it.copy(operationBanner = L10n.t("Encrypting & saving with AES-256-GCM...", "AES-256-GCM で暗号化保存中...")) }
             try {
                 repo.ensureServerHealthy(remote)
-                val url = repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                val url = repo.streamUrl(file) ?: throw IllegalStateException(L10n.t("Failed to build stream URL.", "URL生成失敗"))
                 val updated = offlineVault.saveOffline(file, remote.name, url, _ui.value.vaultDefaultTTLHours)
                 _ui.update { it.copy(offlineEntries = updated) }
             } catch (e: Exception) {
@@ -549,7 +559,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val cur = _ui.value.currentPath
         val fullPath = if (cur.isEmpty()) clean else "$cur/$clean"
         viewModelScope.launch {
-            _ui.update { it.copy(operationBanner = "フォルダを作成中...") }
+            _ui.update { it.copy(operationBanner = L10n.t("Creating folder...", "フォルダを作成中...")) }
             try {
                 repo.createDirectory(remote, fullPath)
                 loadDirectory(cur, forceRefresh = true)
@@ -567,7 +577,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val clean = newPath.trim().trim('/')
         if (clean.isEmpty() || clean == file.path) return
         viewModelScope.launch {
-            _ui.update { it.copy(operationBanner = "移動・名前変更中...") }
+            _ui.update { it.copy(operationBanner = L10n.t("Moving / renaming...", "移動・名前変更中...")) }
             try {
                 repo.renameOrMoveItem(remote, file, clean)
                 syncFavoritesAndResumeOnMove(remote.name, file.path, clean, file.isDir)
@@ -584,7 +594,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (!_ui.value.allowFileMutations) return
         val remote = _ui.value.selectedRemote ?: return
         viewModelScope.launch {
-            _ui.update { it.copy(operationBanner = "削除中...") }
+            _ui.update { it.copy(operationBanner = L10n.t("Deleting...", "削除中...")) }
             try {
                 repo.deleteItem(remote, file)
                 syncFavoritesAndResumeOnDelete(remote.name, file.path, file.isDir)
@@ -607,14 +617,14 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 for ((idx, uri) in uris.withIndex()) {
-                    _ui.update { it.copy(operationBanner = "暗号化アップロード中 (${idx + 1}/${uris.size})...") }
+                    _ui.update { it.copy(operationBanner = L10n.t("Encrypting & uploading (${idx + 1}/${uris.size})...", "暗号化アップロード中 (${idx + 1}/${uris.size})...")) }
                     val fileName = resolveFileName(uri) ?: "upload_${System.currentTimeMillis()}"
                     val tempFile = File(cacheDir, "up_${UUID.randomUUID()}.tmp")
                     try {
                         withContext(Dispatchers.IO) {
                             resolver.openInputStream(uri)?.use { input ->
                                 tempFile.outputStream().use { output -> input.copyTo(output) }
-                            } ?: throw IllegalStateException("ファイルを読み込めませんでした。")
+                            } ?: throw IllegalStateException(L10n.t("Failed to read file.", "ファイルを読み込めませんでした。"))
                         }
                         val remotePath = if (curPath.isEmpty()) fileName else "$curPath/$fileName"
                         repo.uploadFile(remote, remotePath, tempFile.absolutePath)
@@ -624,7 +634,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 loadDirectory(curPath, forceRefresh = true)
             } catch (e: Exception) {
-                _ui.update { it.copy(errorMessage = "アップロード失敗: ${e.message}") }
+                _ui.update { it.copy(errorMessage = L10n.t("Upload failed: ${e.message}", "アップロード失敗: ${e.message}")) }
             } finally {
                 _ui.update { it.copy(operationBanner = null) }
             }
@@ -632,8 +642,8 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     suspend fun saveEditedText(file: RemoteFile, newContent: String) {
-        if (!_ui.value.allowFileMutations) throw IllegalStateException("ファイル変更は無効です。")
-        val remote = _ui.value.selectedRemote ?: throw IllegalStateException("リモート未選択")
+        if (!_ui.value.allowFileMutations) throw IllegalStateException(L10n.t("File modifications are disabled.", "ファイル変更は無効です。"))
+        val remote = _ui.value.selectedRemote ?: throw IllegalStateException(L10n.t("No remote selected.", "リモート未選択"))
         val tempFile = File(getApplication<Application>().cacheDir, "edit_${UUID.randomUUID()}.tmp")
         try {
             withContext(Dispatchers.IO) {
@@ -803,7 +813,7 @@ class CryptPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 activeAudioUrl = url
                 lastSavedAudioPosMs = 0L
 
-                val displayTitle = if (_ui.value.hideLockScreenMetadata) "オーディオ再生中" else track.name
+                val displayTitle = if (_ui.value.hideLockScreenMetadata) L10n.t("Audio Playing", "オーディオ再生中") else track.name
                 val mediaItem = MediaItem.Builder()
                     .setUri(url)
                     .setMediaMetadata(

@@ -4,6 +4,7 @@ struct ContentView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var stateStore: SecureStateStore
+    @Environment(\.appLanguage) private var lang
     @State private var selectedTab: AppTab = .files
 
     enum AppTab: Hashable {
@@ -19,7 +20,7 @@ struct ContentView: View {
                     FileBrowserView(currentPath: "", title: bridge.selectedRemote?.name ?? "CryptPlayer")
                 }
                 .tabItem {
-                    Label("ファイル", systemImage: "folder.fill")
+                    Label(lang.t("Files", "ファイル"), systemImage: "folder.fill")
                 }
                 .tag(AppTab.files)
 
@@ -27,7 +28,7 @@ struct ContentView: View {
                     FavoritesView()
                 }
                 .tabItem {
-                    Label("お気に入り", systemImage: "star.fill")
+                    Label(lang.t("Favorites", "お気に入り"), systemImage: "star.fill")
                 }
                 .tag(AppTab.favorites)
 
@@ -35,7 +36,7 @@ struct ContentView: View {
                     SettingsView()
                 }
                 .tabItem {
-                    Label("設定", systemImage: "gearshape.fill")
+                    Label(lang.t("Settings", "設定"), systemImage: "gearshape.fill")
                 }
                 .tag(AppTab.settings)
             }

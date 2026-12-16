@@ -40,18 +40,26 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.cryptplayer.android.data.SecureStorage
+import com.cryptplayer.android.model.AppLanguage
 import com.cryptplayer.android.model.BrowserViewMode
 import com.cryptplayer.android.model.FileSortField
+import com.cryptplayer.android.model.LocalAppLanguage
 import com.cryptplayer.android.model.MediaKind
 import com.cryptplayer.android.model.RemoteFile
 import com.cryptplayer.android.viewmodel.CryptPlayerViewModel
 import com.cryptplayer.android.viewmodel.RepeatMode
 import com.cryptplayer.android.viewmodel.UiState
 
-private enum class AppTab(val label: String, val icon: ImageVector) {
-    FILES("ファイル", Icons.Default.Folder),
-    FAVORITES("お気に入り", Icons.Default.Star),
-    SETTINGS("設定", Icons.Default.Settings)
+private enum class AppTab(val icon: ImageVector) {
+    FILES(Icons.Default.Folder),
+    FAVORITES(Icons.Default.Star),
+    SETTINGS(Icons.Default.Settings);
+
+    fun label(lang: AppLanguage): String = when (this) {
+        FILES -> lang.t("Files", "ファイル")
+        FAVORITES -> lang.t("Favorites", "お気に入り")
+        SETTINGS -> lang.t("Settings", "設定")
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,6 +69,7 @@ fun CryptPlayerAppScreen(
     memoryImageLoader: ImageLoader
 ) {
     val ui by vm.ui.collectAsState()
+    val lang = LocalAppLanguage.current
     var selectedTab by remember { mutableStateOf(AppTab.FILES) }
 
     LaunchedEffect(ui.hasConfig) {
@@ -76,11 +85,12 @@ fun CryptPlayerAppScreen(
                     }
                     NavigationBar {
                         AppTab.entries.forEach { tab ->
+                            val tabLabel = tab.label(lang)
                             NavigationBarItem(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
+                                icon = { Icon(tab.icon, contentDescription = tabLabel) },
+                                label = { Text(tabLabel) }
                             )
                         }
                     }
@@ -148,7 +158,7 @@ fun CryptPlayerAppScreen(
             AlertDialog(
                 onDismissRequest = { vm.clearError() },
                 confirmButton = { TextButton(onClick = { vm.clearError() }) { Text("OK") } },
-                title = { Text("エラー") },
+                title = { Text(lang.t("Error", "エラー")) },
                 text = { Text(msg) }
             )
         }
@@ -163,6 +173,7 @@ private fun FileBrowserScreen(
     imageLoader: ImageLoader
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     var showSortMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -208,23 +219,23 @@ private fun FileBrowserScreen(
             navigationIcon = {
                 if (ui.currentPath.isNotEmpty()) {
                     IconButton(onClick = { vm.navigateUp() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = lang.t("Back", "戻る"))
                     }
                 }
             },
             actions = {
                 if (ui.hasConfig) {
                     IconButton(onClick = { vm.loadDirectory(forceRefresh = true) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "更新")
+                        Icon(Icons.Default.Refresh, contentDescription = lang.t("Refresh", "更新"))
                     }
                     if (ui.allowFileMutations) {
                         Box {
                             IconButton(onClick = { showAddMenu = true }) {
-                                Icon(Icons.Default.Add, contentDescription = "追加")
+                                Icon(Icons.Default.Add, contentDescription = lang.t("Add", "追加"))
                             }
                             DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("ファイルをアップロード") },
+                                    text = { Text(lang.t("Upload Files", "ファイルをアップロード")) },
                                     leadingIcon = { Icon(Icons.Default.UploadFile, null) },
                                     onClick = {
                                         showAddMenu = false
@@ -233,7 +244,7 @@ private fun FileBrowserScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("新規フォルダ作成") },
+                                    text = { Text(lang.t("New Folder", "新規フォルダ作成")) },
                                     leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },
                                     onClick = {
                                         showAddMenu = false
@@ -246,11 +257,11 @@ private fun FileBrowserScreen(
                     }
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "メニュー")
+                            Icon(Icons.Default.MoreVert, contentDescription = lang.t("Menu", "メニュー"))
                         }
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text(if (ui.viewMode == BrowserViewMode.LIST) "グリッド表示に切替" else "リスト表示に切替") },
+                                text = { Text(if (ui.viewMode == BrowserViewMode.LIST) lang.t("Switch to Grid View", "グリッド表示に切替") else lang.t("Switch to List View", "リスト表示に切替")) },
                                 leadingIcon = {
                                     Icon(
                                         if (ui.viewMode == BrowserViewMode.LIST) Icons.Default.GridView else Icons.Default.ViewList,
@@ -265,11 +276,12 @@ private fun FileBrowserScreen(
                             HorizontalDivider()
                             FileSortField.entries.forEach { field ->
                                 val selected = ui.sortField == field
+                                val fieldLabel = field.label(lang)
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (selected) "${field.label} (${if (ui.sortAscending) "↑" else "↓"})"
-                                            else field.label
+                                            if (selected) "$fieldLabel (${if (ui.sortAscending) "↑" else "↓"})"
+                                            else fieldLabel
                                         )
                                     },
                                     onClick = {
@@ -287,7 +299,7 @@ private fun FileBrowserScreen(
         if (!ui.hasConfig) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "「設定」タブから rclone.conf をインポートしてください。",
+                    lang.t("Please import your rclone.conf from the Settings tab.", "「設定」タブから rclone.conf をインポートしてください。"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp)
                 )
@@ -299,13 +311,13 @@ private fun FileBrowserScreen(
         OutlinedTextField(
             value = ui.searchQuery,
             onValueChange = { vm.updateSearchQuery(it) },
-            placeholder = { Text("ファイル名で検索") },
+            placeholder = { Text(lang.t("Search by filename", "ファイル名で検索")) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
                 if (ui.searchQuery.isNotEmpty()) {
                     IconButton(onClick = { vm.updateSearchQuery("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "クリア")
+                        Icon(Icons.Default.Clear, contentDescription = lang.t("Clear", "クリア"))
                     }
                 }
             },
@@ -319,14 +331,14 @@ private fun FileBrowserScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    if (ui.isRecursiveSearch) "サブフォルダ横断検索中" else "現在のフォルダ内のみ",
+                    if (ui.isRecursiveSearch) lang.t("Searching across subfolders", "サブフォルダ横断検索中") else lang.t("Current folder only", "現在のフォルダ内のみ"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(onClick = {
                     if (ui.isRecursiveSearch) vm.disableRecursiveSearch() else vm.runRecursiveSearch()
                 }) {
-                    Text(if (ui.isRecursiveSearch) "このフォルダのみ" else "サブフォルダも検索")
+                    Text(if (ui.isRecursiveSearch) lang.t("This folder only", "このフォルダのみ") else lang.t("Include subfolders", "サブフォルダも検索"))
                 }
             }
         }
@@ -351,7 +363,7 @@ private fun FileBrowserScreen(
         if (continueList.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
                 Text(
-                    "続きから再生",
+                    lang.t("Continue Watching / Listening", "続きから再生"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -399,7 +411,7 @@ private fun FileBrowserScreen(
             }
             displayedFiles.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("ファイルがありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(lang.t("No files here", "ファイルがありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             ui.viewMode == BrowserViewMode.LIST -> {
@@ -505,12 +517,12 @@ private fun FileBrowserScreen(
         val isFav = ui.favorites.any { it.id == "$remoteName|${target.path}" }
         AlertDialog(
             onDismissRequest = { contextTarget = null },
-            confirmButton = { TextButton(onClick = { contextTarget = null }) { Text("閉じる") } },
+            confirmButton = { TextButton(onClick = { contextTarget = null }) { Text(lang.t("Close", "閉じる")) } },
             title = { Text(target.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
                     ListItem(
-                        headlineContent = { Text("詳細情報") },
+                        headlineContent = { Text(lang.t("Details", "詳細情報")) },
                         leadingContent = { Icon(Icons.Default.Info, null) },
                         modifier = Modifier.clickable {
                             contextTarget = null
@@ -518,7 +530,7 @@ private fun FileBrowserScreen(
                         }
                     )
                     ListItem(
-                        headlineContent = { Text(if (isFav) "お気に入りから削除" else "お気に入りに追加") },
+                        headlineContent = { Text(if (isFav) lang.t("Remove from Favorites", "お気に入りから削除") else lang.t("Add to Favorites", "お気に入りに追加")) },
                         leadingContent = { Icon(if (isFav) Icons.Default.StarOutline else Icons.Default.Star, null) },
                         modifier = Modifier.clickable {
                             vm.toggleFavorite(target)
@@ -528,7 +540,7 @@ private fun FileBrowserScreen(
                     if (!target.isDir) {
                         val isOffline = ui.offlineEntries.any { it.id == "$remoteName|${target.path}" && !it.isExpired }
                         ListItem(
-                            headlineContent = { Text(if (isOffline) "オフライン保存を削除" else "オフライン保存（AES暗号化）") },
+                            headlineContent = { Text(if (isOffline) lang.t("Remove Offline Copy", "オフライン保存を削除") else lang.t("Save Offline (AES Encrypted)", "オフライン保存（AES暗号化）")) },
                             leadingContent = { Icon(if (isOffline) Icons.Default.DeleteOutline else Icons.Default.DownloadForOffline, null) },
                             modifier = Modifier.clickable {
                                 if (isOffline) vm.removeFromOfflineVault(target) else vm.saveToOfflineVault(target)
@@ -538,7 +550,7 @@ private fun FileBrowserScreen(
                     }
                     if (ui.allowFileMutations) {
                         ListItem(
-                            headlineContent = { Text("名前を変更") },
+                            headlineContent = { Text(lang.t("Rename", "名前を変更")) },
                             leadingContent = { Icon(Icons.Default.Edit, null) },
                             modifier = Modifier.clickable {
                                 renameText = target.name
@@ -547,7 +559,7 @@ private fun FileBrowserScreen(
                             }
                         )
                         ListItem(
-                            headlineContent = { Text("移動...") },
+                            headlineContent = { Text(lang.t("Move...", "移動...")) },
                             leadingContent = { Icon(Icons.Default.DriveFileMove, null) },
                             modifier = Modifier.clickable {
                                 moveDest = target.path.substringBeforeLast('/', "")
@@ -556,7 +568,7 @@ private fun FileBrowserScreen(
                             }
                         )
                         ListItem(
-                            headlineContent = { Text("削除", color = MaterialTheme.colorScheme.error) },
+                            headlineContent = { Text(lang.t("Delete", "削除"), color = MaterialTheme.colorScheme.error) },
                             leadingContent = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                             modifier = Modifier.clickable {
                                 deleteTarget = target
@@ -576,15 +588,15 @@ private fun FileBrowserScreen(
                 TextButton(onClick = {
                     vm.createFolder(newFolderName)
                     showNewFolderDialog = false
-                }) { Text("作成") }
+                }) { Text(lang.t("Create", "作成")) }
             },
-            dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("キャンセル") } },
-            title = { Text("新規フォルダ作成") },
+            dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("New Folder", "新規フォルダ作成")) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    label = { Text("フォルダ名") },
+                    label = { Text(lang.t("Folder name", "フォルダ名")) },
                     singleLine = true
                 )
             }
@@ -603,10 +615,10 @@ private fun FileBrowserScreen(
                         vm.renameOrMove(target, dest)
                     }
                     renameTarget = null
-                }) { Text("変更") }
+                }) { Text(lang.t("Rename", "変更")) }
             },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("キャンセル") } },
-            title = { Text("名前の変更") },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("Rename", "名前の変更")) },
             text = {
                 OutlinedTextField(value = renameText, onValueChange = { renameText = it }, singleLine = true)
             }
@@ -622,15 +634,15 @@ private fun FileBrowserScreen(
                     val dest = if (cleanDir.isEmpty()) target.name else "$cleanDir/${target.name}"
                     vm.renameOrMove(target, dest)
                     moveTarget = null
-                }) { Text("移動") }
+                }) { Text(lang.t("Move", "移動")) }
             },
-            dismissButton = { TextButton(onClick = { moveTarget = null }) { Text("キャンセル") } },
-            title = { Text("移動先フォルダパス") },
+            dismissButton = { TextButton(onClick = { moveTarget = null }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("Destination Folder Path", "移動先フォルダパス")) },
             text = {
                 OutlinedTextField(
                     value = moveDest,
                     onValueChange = { moveDest = it },
-                    placeholder = { Text("例: Archive/2026（空欄でルート）") },
+                    placeholder = { Text(lang.t("e.g. Archive/2026 (blank for root)", "例: Archive/2026（空欄でルート）")) },
                     singleLine = true
                 )
             }
@@ -644,14 +656,14 @@ private fun FileBrowserScreen(
                 TextButton(onClick = {
                     vm.deleteItem(target)
                     deleteTarget = null
-                }) { Text("削除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(lang.t("Delete", "削除"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("キャンセル") } },
-            title = { Text("「${target.name}」を削除しますか？") },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("Delete \"${target.name}\"?", "「${target.name}」を削除しますか？")) },
             text = {
                 Text(
-                    if (target.isDir) "フォルダ内のすべてのファイルも完全に削除されます。"
-                    else "リモート上の暗号化ファイルが完全に削除されます。"
+                    if (target.isDir) lang.t("All files inside this folder will also be permanently deleted.", "フォルダ内のすべてのファイルも完全に削除されます。")
+                    else lang.t("The encrypted file on the remote will be permanently deleted.", "リモート上の暗号化ファイルが完全に削除されます。")
                 )
             }
         )
@@ -665,15 +677,16 @@ private fun FavoritesScreen(
     vm: CryptPlayerViewModel,
     onOpenFolder: (String) -> Unit
 ) {
+    val lang = LocalAppLanguage.current
     val remoteName = ui.selectedRemote?.name ?: ""
     val favs = ui.favorites.filter { it.remoteName == remoteName }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("お気に入り") })
+        TopAppBar(title = { Text(lang.t("Favorites", "お気に入り")) })
         if (favs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "ファイルやフォルダを長押ししてお気に入りに追加できます（Keystore 暗号化保存）",
+                    lang.t("Long-press any file or folder to add it to Favorites (encrypted in Keystore).", "ファイルやフォルダを長押ししてお気に入りに追加できます（Keystore 暗号化保存）"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp)
                 )
@@ -705,6 +718,7 @@ private fun FavoritesScreen(
 private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val lang = LocalAppLanguage.current
     var configInput by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showMutationConfirm by remember { mutableStateOf(false) }
@@ -726,9 +740,9 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             content = raw,
             onSuccess = {
                 if (clearInput) configInput = ""
-                statusMessage = "rclone.conf を暗号化保存し、ローカル復号サーバーを起動しました。"
+                statusMessage = lang.t("Encrypted rclone.conf in Keystore and started the local decryption server.", "rclone.conf を暗号化保存し、ローカル復号サーバーを起動しました。")
             },
-            onError = { statusMessage = "インポート失敗: $it" }
+            onError = { statusMessage = lang.t("Import failed: $it", "インポート失敗: $it") }
         )
     }
 
@@ -739,11 +753,11 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                ?: throw IllegalStateException("ファイルを読み込めませんでした。")
+                ?: throw IllegalStateException(lang.t("Failed to read file.", "ファイルを読み込めませんでした。"))
         }.onSuccess { content ->
             handleConfigSubmission(content, clearInput = false)
         }.onFailure {
-            statusMessage = "読み込み失敗: ${it.message}"
+            statusMessage = lang.t("Read failed: ${it.message}", "読み込み失敗: ${it.message}")
         }
     }
 
@@ -752,7 +766,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        TopAppBar(title = { Text("設定") })
+        TopAppBar(title = { Text(lang.t("Settings", "設定")) })
 
         Column(
             modifier = Modifier.padding(16.dp),
@@ -761,18 +775,18 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             // Engine Status Card
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("組み込みエンジン状態", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(lang.t("Embedded Engine", "組み込みエンジン状態"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        if (ui.serverRunning) "稼働中 (${ui.serverAddress})" else "停止中",
+                        if (ui.serverRunning) lang.t("Running (${ui.serverAddress})", "稼働中 (${ui.serverAddress})") else lang.t("Stopped", "停止中"),
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.bodySmall
                     )
                     ui.selectedRemote?.let {
-                        Text("接続先: ${it.name}: (${it.displayBadge})", style = MaterialTheme.typography.bodyMedium)
+                        Text(lang.t("Active Remote: ${it.name}: (${it.displayBadge})", "接続先: ${it.name}: (${it.displayBadge})"), style = MaterialTheme.typography.bodyMedium)
                     }
                     if (ui.hasConfig) {
                         OutlinedButton(onClick = { vm.restartServer() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("ローカルサーバーを再起動")
+                            Text(lang.t("Restart Local Server", "ローカルサーバーを再起動"))
                         }
                     }
                 }
@@ -782,7 +796,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             if (ui.remotes.isNotEmpty()) {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("検出されたリモート", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(lang.t("Detected Remotes", "検出されたリモート"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         ui.remotes.forEach { remote ->
                             val selected = ui.selectedRemote?.name == remote.name
                             ListItem(
@@ -798,13 +812,33 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                 }
             }
 
+            // Language Card
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(lang.t("Language / 言語", "言語 / Language"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppLanguage.entries.forEach { option ->
+                            FilterChip(
+                                selected = ui.appLanguage == option,
+                                onClick = { vm.setAppLanguage(option) },
+                                label = { Text(option.displayName) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Privacy & Power Card
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("プライバシー・省電力", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(lang.t("Privacy & Power", "プライバシー・省電力"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     SettingSwitchRow(
-                        title = "生体認証 / 端末ロック",
-                        subtitle = "アプリ復帰時に指紋・顔認証またはパスコードを要求",
+                        title = lang.t("Biometric / Device Lock", "生体認証 / 端末ロック"),
+                        subtitle = lang.t("Require fingerprint, face unlock, or passcode when returning to the app", "アプリ復帰時に指紋・顔認証またはパスコードを要求"),
                         checked = ui.appLockEnabled,
                         onCheckedChange = { enable ->
                             if (!enable) {
@@ -816,7 +850,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                                 if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
                                     vm.setAppLockEnabled(true)
                                 } else {
-                                    statusMessage = "この端末では生体認証または画面ロックが設定されていないため有効化できません。"
+                                    statusMessage = lang.t("Biometric or screen lock is not set up on this device.", "この端末では生体認証または画面ロックが設定されていないため有効化できません。")
                                 }
                             }
                         }
@@ -827,40 +861,40 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("ロックまでの待機時間", style = MaterialTheme.typography.bodyMedium)
+                            Text(lang.t("Lock Grace Period", "ロックまでの待機時間"), style = MaterialTheme.typography.bodyMedium)
                             Box {
                                 val label = when (ui.lockGracePeriodSeconds) {
-                                    60 -> "1分後"
-                                    300 -> "5分後"
-                                    else -> "即時"
+                                    60 -> lang.t("1 minute", "1分後")
+                                    300 -> lang.t("5 minutes", "5分後")
+                                    else -> lang.t("Immediate", "即時")
                                 }
                                 TextButton(onClick = { showGraceMenu = true }) { Text(label) }
                                 DropdownMenu(expanded = showGraceMenu, onDismissRequest = { showGraceMenu = false }) {
-                                    DropdownMenuItem(text = { Text("即時") }, onClick = { vm.setLockGracePeriodSeconds(0); showGraceMenu = false })
-                                    DropdownMenuItem(text = { Text("1分後") }, onClick = { vm.setLockGracePeriodSeconds(60); showGraceMenu = false })
-                                    DropdownMenuItem(text = { Text("5分後") }, onClick = { vm.setLockGracePeriodSeconds(300); showGraceMenu = false })
+                                    DropdownMenuItem(text = { Text(lang.t("Immediate", "即時")) }, onClick = { vm.setLockGracePeriodSeconds(0); showGraceMenu = false })
+                                    DropdownMenuItem(text = { Text(lang.t("1 minute", "1分後")) }, onClick = { vm.setLockGracePeriodSeconds(60); showGraceMenu = false })
+                                    DropdownMenuItem(text = { Text(lang.t("5 minutes", "5分後")) }, onClick = { vm.setLockGracePeriodSeconds(300); showGraceMenu = false })
                                 }
                             }
                         }
                     }
                     HorizontalDivider()
                     SettingSwitchRow(
-                        title = "通知・ロック画面のファイル名を隠す",
-                        subtitle = "通知バーやロック画面に復号ファイル名を表示しない",
+                        title = lang.t("Hide Lock Screen Metadata", "通知・ロック画面のファイル名を隠す"),
+                        subtitle = lang.t("Prevent decrypted filenames from appearing in notifications and Lock Screen", "通知バーやロック画面に復号ファイル名を表示しない"),
                         checked = ui.hideLockScreenMetadata,
                         onCheckedChange = { vm.setHideLockScreenMetadata(it) }
                     )
                     HorizontalDivider()
                     SettingSwitchRow(
-                        title = "バックグラウンド時にサーバー自動停止",
-                        subtitle = "再生中でない場合は復号サーバーを停止しメモリ・電力を節約",
+                        title = lang.t("Auto-Stop Server in Background", "バックグラウンド時にサーバー自動停止"),
+                        subtitle = lang.t("Stop the local server when idle in background to save RAM and battery", "再生中でない場合は復号サーバーを停止しメモリ・電力を節約"),
                         checked = ui.autoStopServerInBackground,
                         onCheckedChange = { vm.setAutoStopServerInBackground(it) }
                     )
                     HorizontalDivider()
                     SettingSwitchRow(
-                        title = "スマート省通信・省電力モード",
-                        subtitle = "モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約",
+                        title = lang.t("Smart Cellular Data & Power Saver", "スマート省通信・省電力モード"),
+                        subtitle = lang.t("Skip auto thumbnails and reduce prefetch on metered networks", "モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約"),
                         checked = ui.cellularDataSaverEnabled,
                         onCheckedChange = { vm.setCellularDataSaverEnabled(it) }
                     )
@@ -870,18 +904,18 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("オフライン Vault 有効期限", style = MaterialTheme.typography.bodyMedium)
+                        Text(lang.t("Offline Vault Expiration", "オフライン Vault 有効期限"), style = MaterialTheme.typography.bodyMedium)
                         Box {
                             val ttlLabel = when (ui.vaultDefaultTTLHours) {
-                                24 -> "24時間"
-                                168 -> "7日間"
-                                else -> "無期限"
+                                24 -> lang.t("24 hours", "24時間")
+                                168 -> lang.t("7 days", "7日間")
+                                else -> lang.t("Never", "無期限")
                             }
                             TextButton(onClick = { showVaultTTLMenu = true }) { Text(ttlLabel) }
                             DropdownMenu(expanded = showVaultTTLMenu, onDismissRequest = { showVaultTTLMenu = false }) {
-                                DropdownMenuItem(text = { Text("24時間") }, onClick = { vm.setVaultDefaultTTLHours(24); showVaultTTLMenu = false })
-                                DropdownMenuItem(text = { Text("7日間") }, onClick = { vm.setVaultDefaultTTLHours(168); showVaultTTLMenu = false })
-                                DropdownMenuItem(text = { Text("無期限") }, onClick = { vm.setVaultDefaultTTLHours(0); showVaultTTLMenu = false })
+                                DropdownMenuItem(text = { Text(lang.t("24 hours", "24時間")) }, onClick = { vm.setVaultDefaultTTLHours(24); showVaultTTLMenu = false })
+                                DropdownMenuItem(text = { Text(lang.t("7 days", "7日間")) }, onClick = { vm.setVaultDefaultTTLHours(168); showVaultTTLMenu = false })
+                                DropdownMenuItem(text = { Text(lang.t("Never", "無期限")) }, onClick = { vm.setVaultDefaultTTLHours(0); showVaultTTLMenu = false })
                             }
                         }
                     }
@@ -891,10 +925,10 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
             // Advanced Read-Only Protection Card
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("高度な機能（バックアップ保護）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(lang.t("Advanced (Backup Protection)", "高度な機能（バックアップ保護）"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     SettingSwitchRow(
-                        title = "ファイルの変更・編集・削除を許可",
-                        subtitle = "通常はオフ（読み取り専用）を推奨。オンにするとアップロード・作成・編集・移動・削除が使えます。",
+                        title = lang.t("Allow File Modifications & Deletion", "ファイルの変更・編集・削除を許可"),
+                        subtitle = lang.t("Recommended OFF (read-only). Enable to allow upload, create, edit, move, and delete.", "通常はオフ（読み取り専用）を推奨。オンにするとアップロード・作成・編集・移動・削除が使えます。"),
                         checked = ui.allowFileMutations,
                         onCheckedChange = { enable ->
                             if (enable) showMutationConfirm = true else vm.setAllowFileMutations(false)
@@ -911,13 +945,13 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("rclone.conf インポート", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(lang.t("Import rclone.conf", "rclone.conf インポート"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         TextButton(onClick = { focusManager.clearFocus() }) {
-                            Text("キーボードを閉じる")
+                            Text(lang.t("Hide Keyboard", "キーボードを閉じる"))
                         }
                     }
                     Text(
-                        "Android Keystore (AES-256-GCM) に暗号化保存され、外部サーバーには一切送信されません。",
+                        lang.t("Encrypted in Android Keystore (AES-256-GCM) and never sent to any external server.", "Android Keystore (AES-256-GCM) に暗号化保存され、外部サーバーには一切送信されません。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -931,7 +965,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     ) {
                         Icon(Icons.Default.UploadFile, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("ファイルから読み込む (rclone.conf 等)")
+                        Text(lang.t("Import from File (rclone.conf)", "ファイルから読み込む (rclone.conf 等)"))
                     }
                     OutlinedTextField(
                         value = configInput,
@@ -948,7 +982,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         enabled = configInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("暗号化保存して接続")
+                        Text(lang.t("Save Encrypted & Connect", "暗号化保存して接続"))
                     }
                 }
             }
@@ -957,11 +991,11 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                 OutlinedButton(
                     onClick = {
                         vm.wipeOfflineVault()
-                        statusMessage = "暗号化オフライン Vault のデータをすべて削除しました。"
+                        statusMessage = lang.t("All encrypted Offline Vault data has been deleted.", "暗号化オフライン Vault のデータをすべて削除しました。")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("オフライン Vault を空にする (${ui.offlineEntries.size}件)")
+                    Text(lang.t("Clear Offline Vault (${ui.offlineEntries.size} items)", "オフライン Vault を空にする (${ui.offlineEntries.size}件)"))
                 }
             }
 
@@ -971,7 +1005,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("rclone.conf と履歴を完全削除")
+                    Text(lang.t("Delete rclone.conf & History", "rclone.conf と履歴を完全削除"))
                 }
             }
         }
@@ -984,11 +1018,11 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                 TextButton(onClick = {
                     vm.setAllowFileMutations(true)
                     showMutationConfirm = false
-                }) { Text("有効にする", color = MaterialTheme.colorScheme.error) }
+                }) { Text(lang.t("Enable", "有効にする"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { showMutationConfirm = false }) { Text("キャンセル") } },
-            title = { Text("高度な機能を有効にしますか？") },
-            text = { Text("リモート上の暗号化ファイルに対してアップロード・編集・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。") }
+            dismissButton = { TextButton(onClick = { showMutationConfirm = false }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("Enable File Modifications?", "高度な機能を有効にしますか？")) },
+            text = { Text(lang.t("You will be able to upload, edit, move, and delete encrypted files on your remote. Be careful with backup remotes.", "リモート上の暗号化ファイルに対してアップロード・編集・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。")) }
         )
     }
 
@@ -1000,11 +1034,11 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                     vm.clearConfigAndData()
                     configInput = ""
                     showClearConfirm = false
-                }) { Text("完全削除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(lang.t("Delete All", "完全削除"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("キャンセル") } },
-            title = { Text("設定と履歴を削除しますか？") },
-            text = { Text("保存済みの rclone.conf・お気に入り・再生履歴を端末から完全消去します。") }
+            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text(lang.t("Cancel", "キャンセル")) } },
+            title = { Text(lang.t("Delete Configuration & History?", "設定と履歴を削除しますか？")) },
+            text = { Text(lang.t("This permanently wipes saved rclone.conf, favorites, and playback history from this device.", "保存済みの rclone.conf・お気に入り・再生履歴を端末から完全消去します。")) }
         )
     }
 
@@ -1022,23 +1056,23 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
                         password = pass,
                         onSuccess = {
                             if (shouldClear) configInput = ""
-                            statusMessage = "暗号化 rclone.conf をメモリ上で復号し、Keystore に暗号化保存しました。"
+                            statusMessage = lang.t("Decrypted rclone.conf in memory and saved it encrypted in Keystore.", "暗号化 rclone.conf をメモリ上で復号し、Keystore に暗号化保存しました。")
                         },
-                        onError = { statusMessage = "復号・インポート失敗: $it" }
+                        onError = { statusMessage = lang.t("Decryption / import failed: $it", "復号・インポート失敗: $it") }
                     )
-                }) { Text("復号して接続") }
+                }) { Text(lang.t("Decrypt & Connect", "復号して接続")) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingEncryptedConf = null; decryptPassword = "" }) { Text("キャンセル") }
+                TextButton(onClick = { pendingEncryptedConf = null; decryptPassword = "" }) { Text(lang.t("Cancel", "キャンセル")) }
             },
-            title = { Text("暗号化された rclone.conf") },
+            title = { Text(lang.t("Encrypted rclone.conf", "暗号化された rclone.conf")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("rclone の設定パスワード (RCLONE_CONFIG_PASS) を入力するとメモリ上のみで復号します。", style = MaterialTheme.typography.bodySmall)
+                    Text(lang.t("Enter your rclone config password (RCLONE_CONFIG_PASS) to decrypt in memory only.", "rclone の設定パスワード (RCLONE_CONFIG_PASS) を入力するとメモリ上のみで復号します。"), style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = decryptPassword,
                         onValueChange = { decryptPassword = it },
-                        label = { Text("復号パスワード") },
+                        label = { Text(lang.t("Password", "復号パスワード")) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
@@ -1051,7 +1085,7 @@ private fun SettingsScreen(ui: UiState, vm: CryptPlayerViewModel) {
         AlertDialog(
             onDismissRequest = { statusMessage = null },
             confirmButton = { TextButton(onClick = { statusMessage = null }) { Text("OK") } },
-            title = { Text("通知") },
+            title = { Text(lang.t("Notice", "通知")) },
             text = { Text(msg) }
         )
     }
@@ -1125,6 +1159,7 @@ private fun FileRowItem(
 @Composable
 private fun MiniAudioBar(ui: UiState, vm: CryptPlayerViewModel) {
     val track = ui.currentAudioTrack ?: return
+    val lang = LocalAppLanguage.current
     Surface(
         tonalElevation = 4.dp,
         modifier = Modifier
@@ -1143,13 +1178,13 @@ private fun MiniAudioBar(ui: UiState, vm: CryptPlayerViewModel) {
                 LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             }
             IconButton(onClick = { vm.toggleAudioPlayPause() }) {
-                Icon(if (ui.isAudioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "再生/一時停止")
+                Icon(if (ui.isAudioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = lang.t("Play/Pause", "再生/一時停止"))
             }
             IconButton(onClick = { vm.nextAudioTrack(true) }) {
-                Icon(Icons.Default.SkipNext, contentDescription = "次へ")
+                Icon(Icons.Default.SkipNext, contentDescription = lang.t("Next", "次へ"))
             }
             IconButton(onClick = { vm.stopAudio() }) {
-                Icon(Icons.Default.Close, contentDescription = "停止")
+                Icon(Icons.Default.Close, contentDescription = lang.t("Stop", "停止"))
             }
         }
     }
@@ -1158,6 +1193,7 @@ private fun MiniAudioBar(ui: UiState, vm: CryptPlayerViewModel) {
 @Composable
 private fun FullAudioPlayerContent(ui: UiState, vm: CryptPlayerViewModel) {
     val track = ui.currentAudioTrack ?: return
+    val lang = LocalAppLanguage.current
     var showRates by remember { mutableStateOf(false) }
 
     Column(
@@ -1167,7 +1203,7 @@ private fun FullAudioPlayerContent(ui: UiState, vm: CryptPlayerViewModel) {
     ) {
         Icon(Icons.Default.MusicNote, null, tint = Color(0xFFE91E63), modifier = Modifier.size(64.dp))
         Text(track.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text("トラック ${ui.audioIndex + 1} / ${ui.audioQueue.size}", style = MaterialTheme.typography.labelSmall)
+        Text(lang.t("Track ${ui.audioIndex + 1} / ${ui.audioQueue.size}", "トラック ${ui.audioIndex + 1} / ${ui.audioQueue.size}"), style = MaterialTheme.typography.labelSmall)
 
         val dur = ui.audioDurationMs.coerceAtLeast(1L)
         Slider(
@@ -1231,25 +1267,26 @@ private fun FileDetailDialog(
     vm: CryptPlayerViewModel,
     onDismiss: () -> Unit
 ) {
+    val lang = LocalAppLanguage.current
     val remoteName = ui.selectedRemote?.name ?: ""
     val progress = ui.playbackPositions["$remoteName|${file.path}"]
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
-        title = { Text("詳細情報") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(lang.t("Close", "閉じる")) } },
+        title = { Text(lang.t("Details", "詳細情報")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("名前: ${file.name}", style = MaterialTheme.typography.bodySmall)
-                Text("パス: /${file.path}", style = MaterialTheme.typography.bodySmall)
-                Text("リモート: $remoteName:", style = MaterialTheme.typography.bodySmall)
-                if (!file.isDir) Text("サイズ: ${file.formattedSize} (${file.size} bytes)", style = MaterialTheme.typography.bodySmall)
+                Text("${lang.t("Name", "名前")}: ${file.name}", style = MaterialTheme.typography.bodySmall)
+                Text("${lang.t("Path", "パス")}: /${file.path}", style = MaterialTheme.typography.bodySmall)
+                Text("${lang.t("Remote", "リモート")}: $remoteName:", style = MaterialTheme.typography.bodySmall)
+                if (!file.isDir) Text("${lang.t("Size", "サイズ")}: ${file.formattedSize} (${file.size} bytes)", style = MaterialTheme.typography.bodySmall)
                 if (file.mimeType.isNotEmpty()) Text("MIME: ${file.mimeType}", style = MaterialTheme.typography.bodySmall)
-                if (file.formattedModTime.isNotEmpty()) Text("更新日時: ${file.formattedModTime}", style = MaterialTheme.typography.bodySmall)
+                if (file.formattedModTime.isNotEmpty()) Text("${lang.t("Date Modified", "更新日時")}: ${file.formattedModTime}", style = MaterialTheme.typography.bodySmall)
                 if (progress != null) {
                     Spacer(Modifier.height(4.dp))
-                    Text("再生位置: ${formatMs(progress.positionMs)} / ${formatMs(progress.durationMs)}", style = MaterialTheme.typography.bodySmall)
+                    Text("${lang.t("Playback Position", "再生位置")}: ${formatMs(progress.positionMs)} / ${formatMs(progress.durationMs)}", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { vm.clearPlaybackProgress(remoteName, file.path) }) {
-                        Text("再生位置をリセット", color = MaterialTheme.colorScheme.error)
+                        Text(lang.t("Reset Playback Position", "再生位置をリセット"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

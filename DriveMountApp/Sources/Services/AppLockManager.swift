@@ -62,7 +62,7 @@ final class AppLockManager: ObservableObject {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            authErrorMessage = error?.localizedDescription ?? "このデバイスでは生体認証またはパスコードが利用できません。"
+            authErrorMessage = error?.localizedDescription ?? L10n.t("Biometrics or passcode is unavailable on this device.", "このデバイスでは生体認証またはパスコードが利用できません。")
             return false
         }
 
@@ -81,19 +81,19 @@ final class AppLockManager: ObservableObject {
         defer { isAuthenticating = false }
 
         let context = LAContext()
-        context.localizedCancelTitle = "キャンセル"
+        context.localizedCancelTitle = L10n.t("Cancel", "キャンセル")
 
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             suppressAutoPromptUntilBackground = true
-            authErrorMessage = error?.localizedDescription ?? "認証を開始できませんでした。"
+            authErrorMessage = error?.localizedDescription ?? L10n.t("Could not start authentication.", "認証を開始できませんでした。")
             return
         }
 
         do {
             let success = try await context.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: "暗号化ドライブのロックを解除します"
+                localizedReason: L10n.t("Unlock your encrypted drives", "暗号化ドライブのロックを解除します")
             )
             if success {
                 isLocked = false
@@ -104,7 +104,7 @@ final class AppLockManager: ObservableObject {
             }
         } catch {
             suppressAutoPromptUntilBackground = true
-            authErrorMessage = "認証に失敗しました。「ロックを解除」からもう一度お試しください。"
+            authErrorMessage = L10n.t("Authentication failed. Tap \"Unlock\" to try again.", "認証に失敗しました。「ロックを解除」からもう一度お試しください。")
         }
     }
 }

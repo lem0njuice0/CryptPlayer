@@ -28,9 +28,9 @@
 		<true/>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>暗号化ドライブへのアクセスを保護するために Face ID を使用します。</string>
+	<string>Use Face ID to protect access to your encrypted cloud drives.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>QR コードから rclone.conf を読み込むためにカメラを使用します。</string>
+	<string>Use the camera to scan an rclone.conf QR code.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

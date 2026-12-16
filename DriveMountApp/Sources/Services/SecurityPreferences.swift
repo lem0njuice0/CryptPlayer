@@ -6,6 +6,7 @@ final class SecurityPreferences: ObservableObject {
     static let shared = SecurityPreferences()
 
     private enum Keys {
+        static let appLanguage = L10n.storageKey
         static let appLockEnabled = "security.appLockEnabled"
         static let lockGracePeriodSeconds = "security.lockGracePeriodSeconds"
         static let hideLockScreenMetadata = "security.hideLockScreenMetadata"
@@ -15,6 +16,11 @@ final class SecurityPreferences: ObservableObject {
     }
 
     private let defaults = UserDefaults.standard
+
+    /// UI display language. Defaults to English (.en); can be switched to Japanese (.ja) in Settings.
+    @Published var appLanguage: AppLanguage {
+        didSet { defaults.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
+    }
 
     @Published var appLockEnabled: Bool {
         didSet { defaults.set(appLockEnabled, forKey: Keys.appLockEnabled) }
@@ -50,6 +56,7 @@ final class SecurityPreferences: ObservableObject {
     }
 
     private init() {
+        self.appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .en
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.lockGracePeriodSeconds = defaults.object(forKey: Keys.lockGracePeriodSeconds) as? Int ?? 0
         self.hideLockScreenMetadata = defaults.object(forKey: Keys.hideLockScreenMetadata) as? Bool ?? true

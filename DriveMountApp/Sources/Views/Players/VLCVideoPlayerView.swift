@@ -176,7 +176,7 @@ struct VLCFallbackPlayerView: View {
             Image(systemName: "film.stack")
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
-            Text("このビルドには MobileVLCKit が含まれていません。")
+            Text(L10n.t("MobileVLCKit is not included in this build.", "このビルドには MobileVLCKit が含まれていません。"))
                 .foregroundStyle(.white)
                 .font(.subheadline)
         }

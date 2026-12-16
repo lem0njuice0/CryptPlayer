@@ -11,10 +11,10 @@ enum FileSortField: String, CaseIterable, Codable, Identifiable {
 
     var label: String {
         switch self {
-        case .name: return "名前"
-        case .size: return "サイズ"
-        case .modTime: return "更新日時"
-        case .kind: return "種類"
+        case .name: return L10n.t("Name", "名前")
+        case .size: return L10n.t("Size", "サイズ")
+        case .modTime: return L10n.t("Date Modified", "更新日時")
+        case .kind: return L10n.t("Kind", "種類")
         }
     }
 }

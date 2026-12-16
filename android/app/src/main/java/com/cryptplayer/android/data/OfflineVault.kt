@@ -3,6 +3,7 @@ package com.cryptplayer.android.data
 import android.content.Context
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKey
+import com.cryptplayer.android.model.L10n
 import com.cryptplayer.android.model.RemoteFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,7 +90,7 @@ class OfflineVault(private val context: Context, private val storage: SecureStor
         ttlHours: Int
     ): List<OfflineVaultEntry> = withContext(Dispatchers.IO) {
         if (file.size > MAX_FILE_BYTES) {
-            throw IllegalStateException("オフライン保存の上限（200MB）を超えています。")
+            throw IllegalStateException(L10n.t("File size exceeds the offline vault limit (200 MB).", "オフライン保存の上限（200MB）を超えています。"))
         }
         if (!vaultDir.exists()) vaultDir.mkdirs()
 
@@ -104,7 +105,7 @@ class OfflineVault(private val context: Context, private val storage: SecureStor
         var totalBytes = 0L
         try {
             if (conn.responseCode !in 200..299) {
-                throw IllegalStateException("オフライン保存のデータ取得に失敗しました (HTTP ${conn.responseCode})")
+                throw IllegalStateException(L10n.t("Failed to fetch data for offline storage (HTTP ${conn.responseCode})", "オフライン保存のデータ取得に失敗しました (HTTP ${conn.responseCode})"))
             }
             val encryptedFile = EncryptedFile.Builder(
                 context,
@@ -121,7 +122,7 @@ class OfflineVault(private val context: Context, private val storage: SecureStor
                         if (n <= 0) break
                         totalBytes += n
                         if (totalBytes > MAX_FILE_BYTES) {
-                            throw IllegalStateException("オフライン保存の上限（200MB）を超えています。")
+                            throw IllegalStateException(L10n.t("File size exceeds the offline vault limit (200 MB).", "オフライン保存の上限（200MB）を超えています。"))
                         }
                         output.write(buf, 0, n)
                     }
@@ -182,7 +183,7 @@ class OfflineVault(private val context: Context, private val storage: SecureStor
                 val n = input.read(buf)
                 if (n <= 0) break
                 total += n
-                if (total > maxBytes) throw IllegalStateException("プレビュー上限サイズを超えています。")
+                if (total > maxBytes) throw IllegalStateException(L10n.t("File size exceeds the preview limit.", "プレビュー上限サイズを超えています。"))
                 out.write(buf, 0, n)
             }
         }

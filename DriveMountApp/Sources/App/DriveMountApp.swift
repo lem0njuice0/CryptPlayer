@@ -22,6 +22,8 @@ struct DriveMountApp: App {
                     .environmentObject(stateStore)
                     .environmentObject(networkMonitor)
                     .environmentObject(offlineVault)
+                    .environment(\.appLanguage, securityPrefs.appLanguage)
+                    .environment(\.locale, securityPrefs.appLanguage.locale)
                     .blur(radius: (lockManager.isLocked || lockManager.isPrivacyShieldVisible) ? 20 : 0)
                     .allowsHitTesting(!lockManager.isLocked && !lockManager.isPrivacyShieldVisible)
 
@@ -30,6 +32,7 @@ struct DriveMountApp: App {
                         isLocked: lockManager.isLocked,
                         isAuthenticating: lockManager.isAuthenticating,
                         errorMessage: lockManager.authErrorMessage,
+                        lang: securityPrefs.appLanguage,
                         onUnlock: {
                             Task { await lockManager.authenticate() }
                         }
@@ -76,6 +79,7 @@ private struct PrivacyLockOverlayView: View {
     let isLocked: Bool
     let isAuthenticating: Bool
     let errorMessage: String?
+    let lang: AppLanguage
     let onUnlock: () -> Void
 
     var body: some View {
@@ -93,7 +97,7 @@ private struct PrivacyLockOverlayView: View {
                     .font(.title2.weight(.bold))
 
                 if isLocked {
-                    Text("機密ファイルを保護するためロックされています")
+                    Text(lang.t("Locked to protect your encrypted files", "機密ファイルを保護するためロックされています"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -112,7 +116,7 @@ private struct PrivacyLockOverlayView: View {
                             ProgressView()
                                 .frame(minWidth: 160)
                         } else {
-                            Label("ロックを解除", systemImage: "faceid")
+                            Label(lang.t("Unlock", "ロックを解除"), systemImage: "faceid")
                                 .frame(minWidth: 160)
                         }
                     }

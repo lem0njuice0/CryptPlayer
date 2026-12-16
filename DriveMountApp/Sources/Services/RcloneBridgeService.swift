@@ -19,10 +19,10 @@ final class RcloneBridgeService: ObservableObject {
 
         var statusLabel: String {
             switch self {
-            case .stopped: return "停止中"
-            case .starting: return "起動中..."
-            case .running(let addr): return "稼働中 (\(addr))"
-            case .error(let msg): return "エラー: \(msg)"
+            case .stopped: return L10n.t("Stopped", "停止中")
+            case .starting: return L10n.t("Starting...", "起動中...")
+            case .running(let addr): return L10n.t("Running (\(addr))", "稼働中 (\(addr))")
+            case .error(let msg): return L10n.t("Error: \(msg)", "エラー: \(msg)")
             }
         }
     }
@@ -105,10 +105,10 @@ final class RcloneBridgeService: ObservableObject {
         guard let engine else { throw AppError.engineUnavailable }
         return try await Task.detached(priority: .userInitiated) { () throws -> String in
             guard let res = engine.decryptConfig(rawContent, password: password) else {
-                throw AppError.rpcFailed("復号応答が空でした。")
+                throw AppError.rpcFailed(L10n.t("Empty decryption response.", "復号応答が空でした。"))
             }
             if res.status < 200 || res.status >= 300 || !res.errorMessage.isEmpty {
-                throw AppError.rpcFailed(res.errorMessage.isEmpty ? "復号に失敗しました。" : res.errorMessage)
+                throw AppError.rpcFailed(res.errorMessage.isEmpty ? L10n.t("Decryption failed.", "復号に失敗しました。") : res.errorMessage)
             }
             return res.output
         }.value
@@ -253,14 +253,14 @@ final class RcloneBridgeService: ObservableObject {
 
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
         guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
         }
 
         let outputJSON = try await callRPC(method: "operations/list", inputJSON: inputJSON)
         syncRefreshedConfigIfNeeded()
 
         guard let outData = outputJSON.data(using: .utf8) else {
-            throw AppError.rpcFailed("レスポンスのデコードに失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to decode response.", "レスポンスのデコードに失敗しました。"))
         }
 
         let decoded = try JSONDecoder().decode(RcloneListResponse.self, from: outData)
@@ -303,14 +303,14 @@ final class RcloneBridgeService: ObservableObject {
         ]
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
         guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
         }
 
         let outputJSON = try await callRPC(method: "operations/list", inputJSON: inputJSON)
         syncRefreshedConfigIfNeeded()
 
         guard let outData = outputJSON.data(using: .utf8) else {
-            throw AppError.rpcFailed("レスポンスのデコードに失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to decode response.", "レスポンスのデコードに失敗しました。"))
         }
         let decoded = try JSONDecoder().decode(RcloneListResponse.self, from: outData)
         return decoded.list.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
@@ -324,7 +324,7 @@ final class RcloneBridgeService: ObservableObject {
         }
         let cleanPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard !cleanPath.isEmpty else {
-            throw AppError.rpcFailed("フォルダ名を入力してください。")
+            throw AppError.rpcFailed(L10n.t("Please enter a folder name.", "フォルダ名を入力してください。"))
         }
 
         let payload: [String: Any] = [
@@ -333,7 +333,7 @@ final class RcloneBridgeService: ObservableObject {
         ]
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
         guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
         }
 
         _ = try await callRPC(method: "operations/mkdir", inputJSON: inputJSON)
@@ -351,7 +351,7 @@ final class RcloneBridgeService: ObservableObject {
         ]
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
         guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-            throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+            throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
         }
 
         _ = try await callRPC(method: method, inputJSON: inputJSON)
@@ -373,7 +373,7 @@ final class RcloneBridgeService: ObservableObject {
             ]
             let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
             guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-                throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+                throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
             }
             _ = try await callRPC(method: "sync/move", inputJSON: inputJSON)
         } else {
@@ -385,7 +385,7 @@ final class RcloneBridgeService: ObservableObject {
             ]
             let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
             guard let inputJSON = String(data: jsonData, encoding: .utf8) else {
-                throw AppError.rpcFailed("リクエスト JSON の生成に失敗しました。")
+                throw AppError.rpcFailed(L10n.t("Failed to encode request JSON.", "リクエスト JSON の生成に失敗しました。"))
             }
             _ = try await callRPC(method: "operations/movefile", inputJSON: inputJSON)
         }
@@ -507,7 +507,7 @@ final class RcloneBridgeService: ObservableObject {
         guard let engine else { throw AppError.engineUnavailable }
         return try await Task.detached(priority: .userInitiated) { () throws -> String in
             guard let res = engine.invokeRPC(method, inputJSON: inputJSON) else {
-                throw AppError.rpcFailed("RPC 応答が空でした。")
+                throw AppError.rpcFailed(L10n.t("Empty RPC response.", "RPC 応答が空でした。"))
             }
             if res.status < 200 || res.status >= 300 || !res.errorMessage.isEmpty {
                 let message = res.errorMessage.isEmpty ? "status \(res.status)" : res.errorMessage
@@ -535,7 +535,7 @@ final class RcloneBridgeService: ObservableObject {
             }.value
 
             guard !boundAddr.isEmpty, !token.isEmpty else {
-                throw AppError.serverStartFailed("ローカルサーバーの初期化に失敗しました。")
+                throw AppError.serverStartFailed(L10n.t("Failed to initialize local server.", "ローカルサーバーの初期化に失敗しました。"))
             }
             self.serverAddress = boundAddr
             self.serverToken = token

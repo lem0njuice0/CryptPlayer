@@ -7,6 +7,7 @@ struct SettingsView: View {
     @EnvironmentObject private var lockManager: AppLockManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @EnvironmentObject private var offlineVault: OfflineVaultManager
+    @Environment(\.appLanguage) private var lang
 
     @State private var configInputText: String = ""
     @FocusState private var isConfigEditorFocused: Bool
@@ -32,6 +33,7 @@ struct SettingsView: View {
                     if !bridge.remotes.isEmpty {
                         remoteSelectorCard
                     }
+                    languageCard
                     securityCard
                     advancedCard
                     importCard
@@ -43,11 +45,11 @@ struct SettingsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .navigationTitle("設定")
+        .navigationTitle(lang.t("Settings", "設定"))
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("完了") {
+                Button(lang.t("Done", "完了")) {
                     isConfigEditorFocused = false
                 }
                 .fontWeight(.semibold)
@@ -70,20 +72,20 @@ struct SettingsView: View {
         } message: {
             Text(alertMessage)
         }
-        .alert("高度な機能を有効にしますか？", isPresented: $isShowingMutationWarning) {
-            Button("有効にする", role: .destructive) {
+        .alert(lang.t("Enable File Modifications?", "高度な機能を有効にしますか？"), isPresented: $isShowingMutationWarning) {
+            Button(lang.t("Enable", "有効にする"), role: .destructive) {
                 securityPrefs.allowFileMutations = true
             }
-            Button("キャンセル", role: .cancel) {}
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) {}
         } message: {
-            Text("オンにすると、リモート上の暗号化ファイルに対してアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。")
+            Text(lang.t("When enabled, you can upload, create folders, edit text, rename, move, and delete encrypted files on your remote. Be careful with backup remotes.", "オンにすると、リモート上の暗号化ファイルに対してアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が行えるようになります。バックアップ先の誤操作にご注意ください。"))
         }
-        .alert("暗号化された rclone.conf", isPresented: Binding(
+        .alert(lang.t("Encrypted rclone.conf", "暗号化された rclone.conf"), isPresented: Binding(
             get: { pendingEncryptedConfig != nil },
             set: { if !$0 { pendingEncryptedConfig = nil; configDecryptPassword = "" } }
         )) {
-            SecureField("復号パスワード (RCLONE_CONFIG_PASS)", text: $configDecryptPassword)
-            Button("復号して接続") {
+            SecureField(lang.t("Password (RCLONE_CONFIG_PASS)", "復号パスワード (RCLONE_CONFIG_PASS)"), text: $configDecryptPassword)
+            Button(lang.t("Decrypt & Connect", "復号して接続")) {
                 if let enc = pendingEncryptedConfig {
                     let pass = configDecryptPassword
                     let shouldClear = pendingClearInputOnSuccess
@@ -92,25 +94,25 @@ struct SettingsView: View {
                     Task { await decryptAndImport(enc, password: pass, clearInputOnSuccess: shouldClear) }
                 }
             }
-            Button("キャンセル", role: .cancel) {
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) {
                 pendingEncryptedConfig = nil
                 configDecryptPassword = ""
             }
         } message: {
-            Text("この rclone.conf は rclone により暗号化されています。パスワードを入力するとメモリ上のみで復号して Keychain に保存します。")
+            Text(lang.t("This rclone.conf is encrypted by rclone. Enter the password to decrypt it in memory only and save it to Keychain.", "この rclone.conf は rclone により暗号化されています。パスワードを入力するとメモリ上のみで復号して Keychain に保存します。"))
         }
         .confirmationDialog(
-            "保存済みの rclone.conf を削除しますか？",
+            lang.t("Delete saved rclone.conf?", "保存済みの rclone.conf を削除しますか？"),
             isPresented: $isShowingClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Keychain から削除", role: .destructive) {
+            Button(lang.t("Delete from Keychain", "Keychain から削除"), role: .destructive) {
                 isConfigEditorFocused = false
                 audioPlayer.stop()
                 bridge.clearConfig()
                 configInputText = ""
             }
-            Button("キャンセル", role: .cancel) {}
+            Button(lang.t("Cancel", "キャンセル"), role: .cancel) {}
         }
     }
 
@@ -118,7 +120,7 @@ struct SettingsView: View {
         GlassCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("組み込みエンジン状態", systemImage: "cpu.fill")
+                    Label(lang.t("Embedded Engine", "組み込みエンジン状態"), systemImage: "cpu.fill")
                         .font(.headline)
                     Spacer()
                     statusBadge
@@ -127,7 +129,7 @@ struct SettingsView: View {
                 Divider()
 
                 HStack {
-                    Text("ローカルサーバー")
+                    Text(lang.t("Local Server", "ローカルサーバー"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -137,7 +139,7 @@ struct SettingsView: View {
 
                 if let remote = bridge.selectedRemote {
                     HStack {
-                        Text("接続先リモート")
+                        Text(lang.t("Active Remote", "接続先リモート"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -157,7 +159,7 @@ struct SettingsView: View {
                         isConfigEditorFocused = false
                         Task { await bridge.restartServer() }
                     } label: {
-                        Label("ローカルサーバーを再起動", systemImage: "arrow.clockwise")
+                        Label(lang.t("Restart Local Server", "ローカルサーバーを再起動"), systemImage: "arrow.clockwise")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -172,7 +174,7 @@ struct SettingsView: View {
             Circle()
                 .fill(bridge.serverState.isRunning ? Color.green : Color.orange)
                 .frame(width: 8, height: 8)
-            Text(bridge.serverState.isRunning ? "127.0.0.1 稼働中" : "待機中")
+            Text(bridge.serverState.isRunning ? lang.t("127.0.0.1 Active", "127.0.0.1 稼働中") : lang.t("Standby", "待機中"))
                 .font(.caption.weight(.semibold))
         }
         .padding(.horizontal, 10)
@@ -183,10 +185,10 @@ struct SettingsView: View {
     private var remoteSelectorCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                Label("検出されたリモート", systemImage: "externaldrive.fill.badge.checkmark")
+                Label(lang.t("Detected Remotes", "検出されたリモート"), systemImage: "externaldrive.fill.badge.checkmark")
                     .font(.headline)
 
-                Text("crypt タイプのリモートを自動検出し優先表示しています。")
+                Text(lang.t("Crypt remotes are automatically detected and prioritized.", "crypt タイプのリモートを自動検出し優先表示しています。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -241,10 +243,27 @@ struct SettingsView: View {
         }
     }
 
+    private var languageCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(lang.t("Language / 言語", "言語 / Language"), systemImage: "globe")
+                    .font(.headline)
+
+                Picker(lang.t("Language", "言語"), selection: $securityPrefs.appLanguage) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(16)
+        }
+    }
+
     private var securityCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
-                Label("プライバシー・省電力", systemImage: "lock.shield.fill")
+                Label(lang.t("Privacy & Power", "プライバシー・省電力"), systemImage: "lock.shield.fill")
                     .font(.headline)
 
                 Toggle(isOn: Binding(
@@ -253,15 +272,15 @@ struct SettingsView: View {
                         Task {
                             let ok = await lockManager.updateLockSetting(enabled: newValue)
                             if !ok, let err = lockManager.authErrorMessage {
-                                showAlert(title: "ロック設定エラー", message: err)
+                                showAlert(title: lang.t("App Lock Error", "ロック設定エラー"), message: err)
                             }
                         }
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Face ID / パスコードロック")
+                        Text(lang.t("Face ID / Passcode Lock", "Face ID / パスコードロック"))
                             .font(.subheadline.weight(.medium))
-                        Text("アプリ復帰時に生体認証またはパスコードを要求")
+                        Text(lang.t("Require biometric or passcode unlock when returning to the app", "アプリ復帰時に生体認証またはパスコードを要求"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -269,13 +288,13 @@ struct SettingsView: View {
 
                 if securityPrefs.appLockEnabled {
                     HStack {
-                        Text("ロックまでの待機時間")
+                        Text(lang.t("Lock Grace Period", "ロックまでの待機時間"))
                             .font(.subheadline)
                         Spacer()
-                        Picker("ロック待機時間", selection: $securityPrefs.lockGracePeriodSeconds) {
-                            Text("即時").tag(0)
-                            Text("1分後").tag(60)
-                            Text("5分後").tag(300)
+                        Picker(lang.t("Lock Grace Period", "ロック待機時間"), selection: $securityPrefs.lockGracePeriodSeconds) {
+                            Text(lang.t("Immediate", "即時")).tag(0)
+                            Text(lang.t("1 minute", "1分後")).tag(60)
+                            Text(lang.t("5 minutes", "5分後")).tag(300)
                         }
                         .pickerStyle(.menu)
                     }
@@ -285,9 +304,9 @@ struct SettingsView: View {
 
                 Toggle(isOn: $securityPrefs.hideLockScreenMetadata) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("ロック画面のファイル名を隠す")
+                        Text(lang.t("Hide Lock Screen Metadata", "ロック画面のファイル名を隠す"))
                             .font(.subheadline.weight(.medium))
-                        Text("コントロールセンターやロック画面に復号ファイル名を表示しない")
+                        Text(lang.t("Prevent decrypted filenames from appearing on Lock Screen and Control Center", "コントロールセンターやロック画面に復号ファイル名を表示しない"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -297,9 +316,9 @@ struct SettingsView: View {
 
                 Toggle(isOn: $securityPrefs.autoStopServerInBackground) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("バックグラウンド時にサーバー自動停止")
+                        Text(lang.t("Auto-Stop Server in Background", "バックグラウンド時にサーバー自動停止"))
                             .font(.subheadline.weight(.medium))
-                        Text("再生中でない場合は復号サーバーを停止しメモリ・電力を節約")
+                        Text(lang.t("Stop the local server when idle in background to save RAM and battery", "再生中でない場合は復号サーバーを停止しメモリ・電力を節約"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -309,9 +328,9 @@ struct SettingsView: View {
 
                 Toggle(isOn: $securityPrefs.cellularDataSaverEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("スマート省通信・省電力モード")
+                        Text(lang.t("Smart Cellular Data & Power Saver", "スマート省通信・省電力モード"))
                             .font(.subheadline.weight(.medium))
-                        Text("モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約")
+                        Text(lang.t("Skip auto thumbnails and reduce prefetch on cellular/Low Data Mode", "モバイル回線時はサムネイル自動取得をオフにし、先読みを縮小して通信量と電力を節約"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -324,7 +343,7 @@ struct SettingsView: View {
     private var advancedCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                Label("高度な機能（バックアップ保護）", systemImage: "exclamationmark.shield.fill")
+                Label(lang.t("Advanced (Backup Protection)", "高度な機能（バックアップ保護）"), systemImage: "exclamationmark.shield.fill")
                     .font(.headline)
 
                 Toggle(isOn: Binding(
@@ -338,9 +357,9 @@ struct SettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("ファイルの変更・編集・削除を許可")
+                        Text(lang.t("Allow File Modifications & Deletion", "ファイルの変更・編集・削除を許可"))
                             .font(.subheadline.weight(.medium))
-                        Text("通常はオフ（読み取り専用）を推奨。オンにするとアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が使えます。")
+                        Text(lang.t("Recommended OFF (read-only). Enable to allow upload, mkdir, text edit, rename, move, and delete.", "通常はオフ（読み取り専用）を推奨。オンにするとアップロード・フォルダ作成・テキスト編集・名前変更・移動・削除が使えます。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -354,18 +373,18 @@ struct SettingsView: View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label("rclone.conf インポート", systemImage: "key.fill")
+                    Label(lang.t("Import rclone.conf", "rclone.conf インポート"), systemImage: "key.fill")
                         .font(.headline)
                     Spacer()
                     if isConfigEditorFocused {
-                        Button("キーボードを閉じる") {
+                        Button(lang.t("Dismiss Keyboard", "キーボードを閉じる")) {
                             isConfigEditorFocused = false
                         }
                         .font(.caption.weight(.semibold))
                     }
                 }
 
-                Text("設定内容は iOS Keychain に暗号化保存され、外部サーバーには一切送信されません。")
+                Text(lang.t("Configuration is encrypted in iOS Keychain and never sent to any external server.", "設定内容は iOS Keychain に暗号化保存され、外部サーバーには一切送信されません。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -374,7 +393,7 @@ struct SettingsView: View {
                         isConfigEditorFocused = false
                         isShowingFileImporter = true
                     } label: {
-                        Label("ファイル選択", systemImage: "doc.badge.plus")
+                        Label(lang.t("Select File", "ファイル選択"), systemImage: "doc.badge.plus")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -384,7 +403,7 @@ struct SettingsView: View {
                         isConfigEditorFocused = false
                         isShowingQRScanner = true
                     } label: {
-                        Label("QR 読込", systemImage: "qrcode.viewfinder")
+                        Label(lang.t("Scan QR", "QR 読込"), systemImage: "qrcode.viewfinder")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -418,7 +437,7 @@ struct SettingsView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                     } else {
-                        Label("Keychain に保存して接続", systemImage: "checkmark.shield.fill")
+                        Label(lang.t("Save to Keychain & Connect", "Keychain に保存して接続"), systemImage: "checkmark.shield.fill")
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -432,17 +451,17 @@ struct SettingsView: View {
     private var maintenanceCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                Label("セキュリティ・メンテナンス", systemImage: "shield.lefthalf.filled")
+                Label(lang.t("Security & Maintenance", "セキュリティ・メンテナンス"), systemImage: "shield.lefthalf.filled")
                     .font(.headline)
 
                 HStack {
-                    Text("オフライン Vault 有効期限")
+                    Text(lang.t("Offline Vault Expiration", "オフライン Vault 有効期限"))
                         .font(.subheadline)
                     Spacer()
-                    Picker("有効期限", selection: $offlineVault.defaultTTLHours) {
-                        Text("24時間").tag(24)
-                        Text("7日間").tag(168)
-                        Text("無期限").tag(0)
+                    Picker(lang.t("Expiration", "有効期限"), selection: $offlineVault.defaultTTLHours) {
+                        Text(lang.t("24 hours", "24時間")).tag(24)
+                        Text(lang.t("7 days", "7日間")).tag(168)
+                        Text(lang.t("Never", "無期限")).tag(0)
                     }
                     .pickerStyle(.menu)
                 }
@@ -450,9 +469,9 @@ struct SettingsView: View {
                 if !offlineVault.entries.isEmpty {
                     Button {
                         offlineVault.wipeAll()
-                        showAlert(title: "完了", message: "暗号化オフライン Vault のデータをすべて削除しました。")
+                        showAlert(title: lang.t("Done", "完了"), message: lang.t("All encrypted Offline Vault data has been deleted.", "暗号化オフライン Vault のデータをすべて削除しました。"))
                     } label: {
-                        Label("オフライン Vault を空にする (\(offlineVault.entries.count)件 • \(offlineVault.formattedTotalSize))", systemImage: "externaldrive.badge.xmark")
+                        Label(lang.t("Clear Offline Vault (\(offlineVault.entries.count) items • \(offlineVault.formattedTotalSize))", "オフライン Vault を空にする (\(offlineVault.entries.count)件 • \(offlineVault.formattedTotalSize))"), systemImage: "externaldrive.badge.xmark")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -463,9 +482,9 @@ struct SettingsView: View {
                     TempCacheManager.shared.purgeAll()
                     ThumbnailCacheManager.shared.purgeAll()
                     bridge.invalidateDirectoryCache()
-                    showAlert(title: "完了", message: "一時プレビュー・サムネイル・ディレクトリキャッシュを削除しました。")
+                    showAlert(title: lang.t("Done", "完了"), message: lang.t("Cleared temporary preview, thumbnail, and directory caches.", "一時プレビュー・サムネイル・ディレクトリキャッシュを削除しました。"))
                 } label: {
-                    Label("すべてのキャッシュを削除", systemImage: "trash")
+                    Label(lang.t("Clear All Caches", "すべてのキャッシュを削除"), systemImage: "trash")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -474,7 +493,7 @@ struct SettingsView: View {
                     isConfigEditorFocused = false
                     isShowingClearConfirmation = true
                 } label: {
-                    Label("rclone.conf を Keychain から削除", systemImage: "xmark.shield")
+                    Label(lang.t("Delete rclone.conf from Keychain", "rclone.conf を Keychain から削除"), systemImage: "xmark.shield")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -500,11 +519,11 @@ struct SettingsView: View {
                 configInputText = ""
             }
             showAlert(
-                title: "保存完了",
-                message: "rclone.conf を Keychain に暗号化保存し、ローカル復号サーバーを起動しました。"
+                title: lang.t("Saved", "保存完了"),
+                message: lang.t("Encrypted rclone.conf in Keychain and started the local decryption server.", "rclone.conf を Keychain に暗号化保存し、ローカル復号サーバーを起動しました。")
             )
         } catch {
-            showAlert(title: "インポート失敗", message: error.localizedDescription)
+            showAlert(title: lang.t("Import Failed", "インポート失敗"), message: error.localizedDescription)
         }
     }
 
@@ -519,11 +538,11 @@ struct SettingsView: View {
                 configInputText = ""
             }
             showAlert(
-                title: "復号・保存完了",
-                message: "暗号化 rclone.conf をメモリ上で復号し、Keychain に暗号化保存しました。"
+                title: lang.t("Decrypted & Saved", "復号・保存完了"),
+                message: lang.t("Decrypted rclone.conf in memory and saved it encrypted in Keychain.", "暗号化 rclone.conf をメモリ上で復号し、Keychain に暗号化保存しました。")
             )
         } catch {
-            showAlert(title: "復号・インポート失敗", message: error.localizedDescription)
+            showAlert(title: lang.t("Decryption / Import Failed", "復号・インポート失敗"), message: error.localizedDescription)
         }
     }
 
@@ -538,16 +557,16 @@ struct SettingsView: View {
             do {
                 let data = try Data(contentsOf: url)
                 guard let content = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else {
-                    showAlert(title: "読み込み失敗", message: "テキスト形式（UTF-8）の rclone.conf として読み込めませんでした。")
+                    showAlert(title: lang.t("Read Failed", "読み込み失敗"), message: lang.t("Could not read the file as UTF-8 text rclone.conf.", "テキスト形式（UTF-8）の rclone.conf として読み込めませんでした。"))
                     return
                 }
                 // Import directly without exposing raw secrets in the visible TextEditor.
                 Task { await importConfigContent(content, clearInputOnSuccess: false) }
             } catch {
-                showAlert(title: "読み込み失敗", message: error.localizedDescription)
+                showAlert(title: lang.t("Read Failed", "読み込み失敗"), message: error.localizedDescription)
             }
         case .failure(let error):
-            showAlert(title: "ファイル選択エラー", message: error.localizedDescription)
+            showAlert(title: lang.t("File Picker Error", "ファイル選択エラー"), message: error.localizedDescription)
         }
     }
 

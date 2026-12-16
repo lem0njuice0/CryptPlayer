@@ -12,6 +12,7 @@ struct FilePreviewView: View {
     @EnvironmentObject private var stateStore: SecureStateStore
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -63,7 +64,7 @@ struct FilePreviewView: View {
                     VStack(spacing: 14) {
                         ProgressView()
                             .scaleEffect(1.2)
-                        Text("復号して読み込み中...")
+                        Text(lang.t("Decrypting and loading...", "復号して読み込み中..."))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -77,7 +78,7 @@ struct FilePreviewView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                            Button("再読み込み") {
+                            Button(lang.t("Retry", "再読み込み")) {
                                 Task { await loadNonImageContent() }
                             }
                             .buttonStyle(.borderedProminent)
@@ -119,24 +120,24 @@ struct FilePreviewView: View {
                                 if isSavingText {
                                     ProgressView()
                                 } else {
-                                    Text("保存")
+                                    Text(lang.t("Save", "保存"))
                                         .fontWeight(.semibold)
                                 }
                             }
                             .disabled(isSavingText)
                         } else {
-                            Button("編集") {
+                            Button(lang.t("Edit", "編集")) {
                                 isEditingText = true
                             }
                         }
                     }
 
-                    Button("閉じる") {
+                    Button(lang.t("Close", "閉じる")) {
                         dismiss()
                     }
                 }
             }
-            .alert("保存完了", isPresented: Binding(
+            .alert(lang.t("Saved", "保存完了"), isPresented: Binding(
                 get: { saveNoticeMessage != nil },
                 set: { if !$0 { saveNoticeMessage = nil } }
             )) {
@@ -177,7 +178,7 @@ struct FilePreviewView: View {
                 PDFKitRepresentable(document: pdfDocument)
                     .ignoresSafeArea(edges: .bottom)
             } else {
-                Text("PDF を表示できませんでした。")
+                Text(lang.t("Unable to display PDF.", "PDF を表示できませんでした。"))
                     .foregroundStyle(.secondary)
             }
 
@@ -204,7 +205,7 @@ struct FilePreviewView: View {
                 QuickLookRepresentable(url: ephemeralFileURL)
                     .ignoresSafeArea(edges: .bottom)
             } else {
-                Text("このファイル形式はプレビューに対応していません。")
+                Text(lang.t("Preview is not supported for this file type.", "このファイル形式はプレビューに対応していません。"))
                     .foregroundStyle(.secondary)
             }
         }
@@ -236,7 +237,7 @@ struct FilePreviewView: View {
                     PDFDocument(data: data)
                 }.value
                 guard let doc else {
-                    throw AppError.previewLoadFailed("PDF の解析に失敗しました。")
+                    throw AppError.previewLoadFailed(L10n.t("Failed to parse PDF.", "PDF の解析に失敗しました。"))
                 }
                 self.pdfDocument = doc
 
@@ -285,9 +286,9 @@ struct FilePreviewView: View {
             try await bridge.uploadFile(from: tempURL, toRemotePath: file.path)
             isEditingText = false
             onDidModifyFile?()
-            saveNoticeMessage = "変更を暗号化してリモートに保存しました。"
+            saveNoticeMessage = lang.t("Changes were encrypted and saved to the remote.", "変更を暗号化してリモートに保存しました。")
         } catch {
-            errorMessage = "保存に失敗しました: \(error.localizedDescription)"
+            errorMessage = lang.t("Failed to save: \(error.localizedDescription)", "保存に失敗しました: \(error.localizedDescription)")
         }
     }
 
@@ -302,7 +303,7 @@ struct FilePreviewView: View {
         }
         if file.size > limit {
             let limitStr = ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)
-            throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
+            throw AppError.previewLoadFailed(L10n.t("File size (\(file.formattedSize)) exceeds the preview limit (\(limitStr)).", "ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。"))
         }
     }
 }
@@ -310,6 +311,7 @@ struct FilePreviewView: View {
 private struct ZoomableRemoteImagePage: View {
     let file: RemoteFile
     @EnvironmentObject private var bridge: RcloneBridgeService
+    @Environment(\.appLanguage) private var lang
 
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -327,7 +329,7 @@ private struct ZoomableRemoteImagePage: View {
                 VStack(spacing: 12) {
                     ProgressView()
                         .scaleEffect(1.1)
-                    Text("復号して読み込み中...")
+                    Text(lang.t("Decrypting and loading...", "復号して読み込み中..."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -341,7 +343,7 @@ private struct ZoomableRemoteImagePage: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    Button("再試行") {
+                    Button(lang.t("Retry", "再試行")) {
                         Task { await loadImage() }
                     }
                     .buttonStyle(.bordered)
@@ -406,7 +408,7 @@ private struct ZoomableRemoteImagePage: View {
             } else {
                 if file.size > TempCacheManager.PreviewLimit.imageBytes {
                     let limitStr = ByteCountFormatter.string(fromByteCount: TempCacheManager.PreviewLimit.imageBytes, countStyle: .file)
-                    throw AppError.previewLoadFailed("ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。")
+                    throw AppError.previewLoadFailed(L10n.t("File size (\(file.formattedSize)) exceeds the preview limit (\(limitStr)).", "ファイルサイズ（\(file.formattedSize)）がプレビュー上限（\(limitStr)）を超えています。"))
                 }
                 let streamURL = try await bridge.ensureStreamURL(for: file)
                 if Task.isCancelled { return }
@@ -424,7 +426,7 @@ private struct ZoomableRemoteImagePage: View {
             }.value
             if Task.isCancelled { return }
             guard let image else {
-                throw AppError.previewLoadFailed("画像のデコードに失敗しました。")
+                throw AppError.previewLoadFailed(L10n.t("Failed to decode image.", "画像のデコードに失敗しました。"))
             }
             self.decodedImage = image
         } catch {

@@ -31,6 +31,7 @@ struct VideoPlayerView: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @StateObject private var session = VideoPlaybackSession()
     @State private var player: AVPlayer?
@@ -61,7 +62,7 @@ struct VideoPlayerView: View {
                         .foregroundStyle(.white.opacity(0.85))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    Button("閉じる") {
+                    Button(lang.t("Close", "閉じる")) {
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
@@ -95,7 +96,7 @@ struct VideoPlayerView: View {
                     }
                 )
             } else {
-                ProgressView("ストリームを準備中...")
+                ProgressView(lang.t("Preparing stream...", "ストリームを準備中..."))
                     .tint(.white)
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

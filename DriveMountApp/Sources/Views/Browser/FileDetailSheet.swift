@@ -6,6 +6,7 @@ struct FileDetailSheet: View {
 
     @EnvironmentObject private var stateStore: SecureStateStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
     @State private var copiedNotice: Bool = false
 
     private var isFavorite: Bool {
@@ -37,7 +38,7 @@ struct FileDetailSheet: View {
                                 Text(file.name)
                                     .font(.headline)
                                     .textSelection(.enabled)
-                                Text(file.isDir ? "フォルダ" : "\(file.fileExtension.isEmpty ? "ファイル" : file.fileExtension.uppercased()) • \(file.formattedSize)")
+                                Text(file.isDir ? lang.t("Folder", "フォルダ") : "\(file.fileExtension.isEmpty ? lang.t("File", "ファイル") : file.fileExtension.uppercased()) • \(file.formattedSize)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -45,21 +46,21 @@ struct FileDetailSheet: View {
                         .padding(.vertical, 6)
                     }
 
-                    Section("メタデータ") {
-                        detailRow("リモート", value: "\(remoteName):")
-                        detailRow("パス", value: file.path.isEmpty ? "/" : file.path)
+                    Section(lang.t("Metadata", "メタデータ")) {
+                        detailRow(lang.t("Remote", "リモート"), value: "\(remoteName):")
+                        detailRow(lang.t("Path", "パス"), value: file.path.isEmpty ? "/" : file.path)
                         if !file.isDir {
-                            detailRow("サイズ", value: "\(file.formattedSize) (\(formatBytes(file.size)))")
+                            detailRow(lang.t("Size", "サイズ"), value: "\(file.formattedSize) (\(formatBytes(file.size)))")
                         }
                         if !file.mimeType.isEmpty {
-                            detailRow("MIME タイプ", value: file.mimeType)
+                            detailRow(lang.t("MIME Type", "MIME タイプ"), value: file.mimeType)
                         }
                         if !file.formattedModTime.isEmpty {
-                            detailRow("更新日時", value: file.formattedModTime)
+                            detailRow(lang.t("Date Modified", "更新日時"), value: file.formattedModTime)
                         }
                     }
 
-                    Section("クイックアクション") {
+                    Section(lang.t("Quick Actions", "クイックアクション")) {
                         Button {
                             UIPasteboard.general.setItems(
                                 [["public.utf8-plain-text": file.path]],
@@ -71,7 +72,9 @@ struct FileDetailSheet: View {
                             copiedNotice = true
                         } label: {
                             Label(
-                                copiedNotice ? "パスをコピーしました（60秒後自動消去）" : "パスを安全コピー（60秒後自動消去）",
+                                copiedNotice
+                                    ? lang.t("Path Copied (Auto-clears in 60s)", "パスをコピーしました（60秒後自動消去）")
+                                    : lang.t("Copy Path Securely (Auto-clears in 60s)", "パスを安全コピー（60秒後自動消去）"),
                                 systemImage: copiedNotice ? "checkmark.circle.fill" : "doc.on.doc"
                             )
                         }
@@ -80,7 +83,7 @@ struct FileDetailSheet: View {
                             stateStore.toggleFavorite(remoteName: remoteName, file: file)
                         } label: {
                             Label(
-                                isFavorite ? "お気に入りから削除" : "お気に入りに追加",
+                                isFavorite ? lang.t("Remove from Favorites", "お気に入りから削除") : lang.t("Add to Favorites", "お気に入りに追加"),
                                 systemImage: isFavorite ? "star.slash" : "star.fill"
                             )
                             .foregroundStyle(isFavorite ? Color.secondary : Color.yellow)
@@ -88,7 +91,7 @@ struct FileDetailSheet: View {
 
                         if let progress {
                             HStack {
-                                Label("前回の再生位置", systemImage: "play.circle")
+                                Label(lang.t("Last Playback Position", "前回の再生位置"), systemImage: "play.circle")
                                 Spacer()
                                 Text("\(formatDuration(progress.position)) / \(formatDuration(progress.duration))")
                                     .font(.caption.monospacedDigit())
@@ -98,7 +101,7 @@ struct FileDetailSheet: View {
                             Button(role: .destructive) {
                                 stateStore.clearPlaybackProgress(remoteName: remoteName, path: file.path)
                             } label: {
-                                Label("再生位置をリセット", systemImage: "arrow.counterclockwise")
+                                Label(lang.t("Reset Playback Position", "再生位置をリセット"), systemImage: "arrow.counterclockwise")
                             }
                         }
                     }
@@ -106,11 +109,11 @@ struct FileDetailSheet: View {
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("詳細情報")
+            .navigationTitle(lang.t("Details", "詳細情報"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("閉じる") {
+                    Button(lang.t("Close", "閉じる")) {
                         dismiss()
                     }
                 }

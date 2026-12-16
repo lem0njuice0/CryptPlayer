@@ -75,17 +75,17 @@ final class OfflineVaultManager: ObservableObject {
         guard !file.isDir else { return }
         if file.size > Self.maxOfflineFileBytes {
             let limitStr = ByteCountFormatter.string(fromByteCount: Self.maxOfflineFileBytes, countStyle: .file)
-            throw AppError.previewLoadFailed("オフライン保存の上限（\(limitStr)）を超えています。")
+            throw AppError.previewLoadFailed(L10n.t("File size exceeds the offline vault limit (\(limitStr)).", "オフライン保存の上限（\(limitStr)）を超えています。"))
         }
 
         var request = URLRequest(url: streamURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (plainData, response) = try await ephemeralSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AppError.previewLoadFailed("オフライン保存用のデータ取得に失敗しました。")
+            throw AppError.previewLoadFailed(L10n.t("Failed to fetch data for offline storage.", "オフライン保存用のデータ取得に失敗しました。"))
         }
         if Int64(plainData.count) > Self.maxOfflineFileBytes {
-            throw AppError.previewLoadFailed("オフライン保存の上限サイズを超えています。")
+            throw AppError.previewLoadFailed(L10n.t("File size exceeds the offline vault limit.", "オフライン保存の上限サイズを超えています。"))
         }
 
         let masterKey = try loadOrCreateMasterKey()
@@ -105,7 +105,7 @@ final class OfflineVaultManager: ObservableObject {
 
             let sealed = try AES.GCM.seal(plainData, using: masterKey)
             guard let combined = sealed.combined else {
-                throw AppError.previewLoadFailed("AES-GCM 暗号化に失敗しました。")
+                throw AppError.previewLoadFailed(L10n.t("AES-GCM encryption failed.", "AES-GCM 暗号化に失敗しました。"))
             }
             try combined.write(to: destURL, options: [.atomic, .completeFileProtection])
             var fileURL = destURL

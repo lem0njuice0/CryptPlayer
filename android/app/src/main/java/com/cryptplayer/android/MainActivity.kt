@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.memory.MemoryCache
+import com.cryptplayer.android.model.L10n
+import com.cryptplayer.android.model.LocalAppLanguage
 import com.cryptplayer.android.ui.CryptPlayerAppScreen
 import com.cryptplayer.android.viewmodel.CryptPlayerViewModel
 
@@ -57,17 +59,19 @@ class MainActivity : AppCompatActivity() {
                 val ui by vm.ui.collectAsState()
                 val locked by isLockedState
 
-                BackHandler(enabled = !locked && ui.activeVideo == null && ui.activePreview == null && ui.currentPath.isNotEmpty()) {
-                    vm.navigateUp()
-                }
+                CompositionLocalProvider(LocalAppLanguage provides ui.appLanguage) {
+                    BackHandler(enabled = !locked && ui.activeVideo == null && ui.activePreview == null && ui.currentPath.isNotEmpty()) {
+                        vm.navigateUp()
+                    }
 
-                if (locked) {
-                    LockScreen(onUnlock = { triggerBiometricUnlock() })
-                } else {
-                    CryptPlayerAppScreen(
-                        vm = vm,
-                        memoryImageLoader = memoryOnlyImageLoader
-                    )
+                    if (locked) {
+                        LockScreen(onUnlock = { triggerBiometricUnlock() })
+                    } else {
+                        CryptPlayerAppScreen(
+                            vm = vm,
+                            memoryImageLoader = memoryOnlyImageLoader
+                        )
+                    }
                 }
             }
         }
@@ -130,8 +134,8 @@ class MainActivity : AppCompatActivity() {
             }
         )
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("CryptPlayer のロック解除")
-            .setSubtitle("暗号化ドライブへアクセスするには認証してください")
+            .setTitle(L10n.t("Unlock CryptPlayer", "CryptPlayer のロック解除"))
+            .setSubtitle(L10n.t("Authenticate to access your encrypted drives", "暗号化ドライブへアクセスするには認証してください"))
             .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(promptInfo)
@@ -140,6 +144,7 @@ class MainActivity : AppCompatActivity() {
 
 @Composable
 private fun LockScreen(onUnlock: () -> Unit) {
+    val lang = LocalAppLanguage.current
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -156,13 +161,13 @@ private fun LockScreen(onUnlock: () -> Unit) {
             Text("CryptPlayer", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(8.dp))
             Text(
-                "機密ファイルを保護するためロックされています",
+                lang.t("Locked to protect your encrypted files", "機密ファイルを保護するためロックされています"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(24.dp))
             Button(onClick = onUnlock) {
-                Text("ロックを解除")
+                Text(lang.t("Unlock", "ロックを解除"))
             }
         }
     }

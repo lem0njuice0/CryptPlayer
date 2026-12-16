@@ -1,5 +1,6 @@
 package com.cryptplayer.android.data
 
+import com.cryptplayer.android.model.L10n
 import com.cryptplayer.android.model.RcloneRemote
 import com.cryptplayer.android.model.RemoteFile
 import kotlinx.coroutines.Dispatchers
@@ -75,9 +76,9 @@ class RcloneRepository(private val storage: SecureStorage) {
 
     suspend fun decryptConfig(content: String, password: String): String = withContext(Dispatchers.IO) {
         val res = engine.decryptConfig(content, password)
-            ?: throw IllegalStateException("復号応答が空でした。")
+            ?: throw IllegalStateException(L10n.t("Empty decryption response.", "復号応答が空でした。"))
         if (res.status < 200 || res.status >= 300 || res.errorMessage.isNotEmpty()) {
-            throw IllegalStateException(res.errorMessage.ifEmpty { "復号に失敗しました。" })
+            throw IllegalStateException(res.errorMessage.ifEmpty { L10n.t("Decryption failed.", "復号に失敗しました。") })
         }
         res.output
     }
@@ -88,7 +89,7 @@ class RcloneRepository(private val storage: SecureStorage) {
 
     suspend fun loadConfig(content: String, persist: Boolean): List<RcloneRemote> = withContext(Dispatchers.IO) {
         val remotes = parseRemotes(content)
-        require(remotes.isNotEmpty()) { "有効なリモート設定（[remote_name]）が見つかりませんでした。" }
+        require(remotes.isNotEmpty()) { L10n.t("No valid remote section ([remote_name]) was found.", "有効なリモート設定（[remote_name]）が見つかりませんでした。") }
         engine.loadConfig(content)
         if (persist) {
             storage.saveRcloneConfig(content)
@@ -103,7 +104,7 @@ class RcloneRepository(private val storage: SecureStorage) {
             engine.startServer(remote.remoteSpec, "127.0.0.1:0")
             val addr = engine.serverAddr()
             val token = engine.serverToken()
-            require(addr.isNotEmpty() && token.isNotEmpty()) { "ローカルサーバーの起動に失敗しました。" }
+            require(addr.isNotEmpty() && token.isNotEmpty()) { L10n.t("Failed to start local server.", "ローカルサーバーの起動に失敗しました。") }
             serverAddress = addr
             serverToken = token
             syncRefreshedConfigIfNeeded()
@@ -279,10 +280,10 @@ class RcloneRepository(private val storage: SecureStorage) {
 
     private fun invokeRpc(method: String, inputJson: String): String {
         val res = engine.invokeRPC(method, inputJson)
-            ?: throw IllegalStateException("RPC 応答が空でした。")
+            ?: throw IllegalStateException(L10n.t("Empty RPC response.", "RPC 応答が空でした。"))
         if (res.status < 200 || res.status >= 300 || res.errorMessage.isNotEmpty()) {
             val msg = res.errorMessage.ifEmpty { "status ${res.status}" }
-            throw IllegalStateException("rclone RPC エラー: $msg")
+            throw IllegalStateException(L10n.t("rclone RPC error: $msg", "rclone RPC エラー: $msg"))
         }
         syncRefreshedConfigIfNeeded()
         return res.output

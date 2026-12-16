@@ -106,7 +106,7 @@ struct RemoteFile: Identifiable, Hashable, Decodable {
     }
 
     var formattedSize: String {
-        if isDir { return "フォルダ" }
+        if isDir { return L10n.t("Folder", "フォルダ") }
         return ByteCountFormatter.string(fromByteCount: max(0, size), countStyle: .file)
     }
 

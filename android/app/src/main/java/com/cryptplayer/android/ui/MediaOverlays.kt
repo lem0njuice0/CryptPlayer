@@ -53,6 +53,8 @@ import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.cryptplayer.android.model.L10n
+import com.cryptplayer.android.model.LocalAppLanguage
 import com.cryptplayer.android.model.MediaKind
 import com.cryptplayer.android.viewmodel.CryptPlayerViewModel
 import com.cryptplayer.android.viewmodel.PreviewSession
@@ -78,6 +80,7 @@ fun VideoPlayerOverlay(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     val ui by vm.ui.collectAsState()
     var currentIndex by remember { mutableIntStateOf(session.initialIndex) }
     var playbackRate by remember { mutableFloatStateOf(1.0f) }
@@ -151,7 +154,7 @@ fun VideoPlayerOverlay(
         val remote = ui.selectedRemote ?: return@LaunchedEffect
         try {
             vm.repo.ensureServerHealthy(remote)
-            val url = vm.repo.streamUrl(currentFile) ?: throw IllegalStateException("URL生成失敗")
+            val url = vm.repo.streamUrl(currentFile) ?: throw IllegalStateException(L10n.t("Failed to build stream URL.", "URL生成失敗"))
             val itemBuilder = MediaItem.Builder().setUri(url)
 
             // Auto-attach matching external .srt / .vtt subtitles from the same folder
@@ -214,7 +217,7 @@ fun VideoPlayerOverlay(
             ) {
                 Text(errorMsg ?: "", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onClose) { Text("閉じる") }
+                Button(onClick = onClose) { Text(lang.t("Close", "閉じる")) }
             }
         } else {
             AndroidView(
@@ -249,7 +252,7 @@ fun VideoPlayerOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "閉じる", tint = Color.White)
+                    Icon(Icons.Default.Close, contentDescription = lang.t("Close", "閉じる"), tint = Color.White)
                 }
 
                 Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
@@ -281,7 +284,7 @@ fun VideoPlayerOverlay(
                         },
                         enabled = currentIndex > 0
                     ) {
-                        Icon(Icons.Default.SkipPrevious, contentDescription = "前の動画", tint = Color.White)
+                        Icon(Icons.Default.SkipPrevious, contentDescription = lang.t("Previous video", "前の動画"), tint = Color.White)
                     }
                     IconButton(
                         onClick = {
@@ -294,7 +297,7 @@ fun VideoPlayerOverlay(
                         },
                         enabled = currentIndex + 1 < session.playlist.size
                     ) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "次の動画", tint = Color.White)
+                        Icon(Icons.Default.SkipNext, contentDescription = lang.t("Next video", "次の動画"), tint = Color.White)
                     }
                 }
 
@@ -316,7 +319,7 @@ fun VideoPlayerOverlay(
                         if (session.playlist.size > 1) {
                             HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text(if (autoPlayNext) "連続再生: ON" else "連続再生: OFF") },
+                                text = { Text(if (autoPlayNext) lang.t("Auto-play Next: ON", "連続再生: ON") else lang.t("Auto-play Next: OFF", "連続再生: OFF")) },
                                 onClick = {
                                     autoPlayNext = !autoPlayNext
                                     showRateMenu = false
@@ -339,6 +342,7 @@ fun FilePreviewOverlay(
     onClose: () -> Unit
 ) {
     val ui by vm.ui.collectAsState()
+    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val file = session.file
@@ -380,9 +384,9 @@ fun FilePreviewOverlay(
                     val bytes = if (offlineBytes != null) {
                         offlineBytes
                     } else {
-                        if (file.size > 5L * 1024 * 1024) throw IllegalStateException("テキスト上限（5MB）を超えています。")
+                        if (file.size > 5L * 1024 * 1024) throw IllegalStateException(L10n.t("Text file exceeds the 5 MB limit.", "テキスト上限（5MB）を超えています。"))
                         vm.repo.ensureServerHealthy(remote)
-                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException(L10n.t("Failed to build stream URL.", "URL生成失敗"))
                         fetchBytes(url, 5L * 1024 * 1024)
                     }
                     textContent = bytes.toString(Charsets.UTF_8)
@@ -392,16 +396,16 @@ fun FilePreviewOverlay(
                     val bytes = if (offlineBytes != null) {
                         offlineBytes
                     } else {
-                        if (file.size > 80L * 1024 * 1024) throw IllegalStateException("PDF上限（80MB）を超えています。")
+                        if (file.size > 80L * 1024 * 1024) throw IllegalStateException(L10n.t("PDF exceeds the 80 MB limit.", "PDF上限（80MB）を超えています。"))
                         vm.repo.ensureServerHealthy(remote)
-                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException("URL生成失敗")
+                        val url = vm.repo.streamUrl(file) ?: throw IllegalStateException(L10n.t("Failed to build stream URL.", "URL生成失敗"))
                         fetchBytes(url, 80L * 1024 * 1024)
                     }
                     pdfHolder?.closeAndDelete()
                     pdfHolder = openPdfDocument(context.cacheDir, bytes)
                 }
                 else -> {
-                    errorMsg = "このファイル形式はアプリ内プレビューに未対応です。"
+                    errorMsg = L10n.t("In-app preview is not supported for this file type.", "このファイル形式はアプリ内プレビューに未対応です。")
                 }
             }
         } catch (e: Exception) {
@@ -424,7 +428,7 @@ fun FilePreviewOverlay(
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Default.Close, contentDescription = "閉じる")
+                        Icon(Icons.Default.Close, contentDescription = lang.t("Close", "閉じる"))
                     }
                 },
                 actions = {
@@ -432,7 +436,7 @@ fun FilePreviewOverlay(
                     IconButton(onClick = { vm.toggleFavorite(activeFile) }) {
                         Icon(
                             if (isFav) Icons.Default.Star else Icons.Default.StarOutline,
-                            contentDescription = "お気に入り",
+                            contentDescription = lang.t("Favorite", "お気に入り"),
                             tint = if (isFav) Color(0xFFFFC107) else LocalContentColor.current
                         )
                     }
@@ -446,7 +450,7 @@ fun FilePreviewOverlay(
                                         try {
                                             vm.saveEditedText(file, textContent ?: "")
                                             isEditingText = false
-                                            saveMessage = "変更を暗号化して保存しました。"
+                                            saveMessage = lang.t("Changes were encrypted and saved.", "変更を暗号化して保存しました。")
                                         } catch (e: Exception) {
                                             errorMsg = e.message
                                         } finally {
@@ -455,10 +459,10 @@ fun FilePreviewOverlay(
                                     }
                                 }
                             ) {
-                                Text(if (isSavingText) "保存中..." else "保存")
+                                Text(if (isSavingText) lang.t("Saving...", "保存中...") else lang.t("Save", "保存"))
                             }
                         } else {
-                            TextButton(onClick = { isEditingText = true }) { Text("編集") }
+                            TextButton(onClick = { isEditingText = true }) { Text(lang.t("Edit", "編集")) }
                         }
                     }
                 }
@@ -570,7 +574,7 @@ fun FilePreviewOverlay(
         AlertDialog(
             onDismissRequest = { saveMessage = null },
             confirmButton = { TextButton(onClick = { saveMessage = null }) { Text("OK") } },
-            title = { Text("完了") },
+            title = { Text(lang.t("Done", "完了")) },
             text = { Text(saveMessage ?: "") }
         )
     }
@@ -652,11 +656,11 @@ private suspend fun fetchBytes(urlString: String, maxBytes: Long): ByteArray = w
     conn.useCaches = false
     try {
         if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("読み込みに失敗しました (HTTP ${conn.responseCode})")
+            throw IllegalStateException(L10n.t("Failed to load (HTTP ${conn.responseCode})", "読み込みに失敗しました (HTTP ${conn.responseCode})"))
         }
         val contentLength = conn.contentLengthLong
         if (contentLength > maxBytes) {
-            throw IllegalStateException("プレビュー上限サイズを超えています。")
+            throw IllegalStateException(L10n.t("File size exceeds the preview limit.", "プレビュー上限サイズを超えています。"))
         }
         val out = ByteArrayOutputStream()
         val buf = ByteArray(64 * 1024)
@@ -667,7 +671,7 @@ private suspend fun fetchBytes(urlString: String, maxBytes: Long): ByteArray = w
                 if (n <= 0) break
                 total += n
                 if (total > maxBytes) {
-                    throw IllegalStateException("プレビュー上限サイズを超えています。")
+                    throw IllegalStateException(L10n.t("File size exceeds the preview limit.", "プレビュー上限サイズを超えています。"))
                 }
                 out.write(buf, 0, n)
             }

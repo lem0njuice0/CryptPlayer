@@ -26,9 +26,9 @@ enum RepeatMode: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .off: return "リピートオフ"
-        case .all: return "全曲リピート"
-        case .one: return "1曲リピート"
+        case .off: return L10n.t("Repeat Off", "リピートオフ")
+        case .all: return L10n.t("Repeat All", "全曲リピート")
+        case .one: return L10n.t("Repeat One", "1曲リピート")
         }
     }
 }
@@ -40,9 +40,9 @@ enum SleepTimerOption: Equatable, Hashable {
 
     var label: String {
         switch self {
-        case .off: return "オフ"
-        case .minutes(let m): return "\(m)分後"
-        case .endOfTrack: return "この曲の終了後"
+        case .off: return L10n.t("Off", "オフ")
+        case .minutes(let m): return L10n.t("In \(m) min", "\(m)分後")
+        case .endOfTrack: return L10n.t("End of track", "この曲の終了後")
         }
     }
 }
@@ -436,7 +436,7 @@ final class AudioPlayerManager: ObservableObject {
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true)
         } catch {
-            errorMessage = "オーディオセッションの初期化に失敗しました: \(error.localizedDescription)"
+            errorMessage = L10n.t("Failed to initialize audio session: \(error.localizedDescription)", "オーディオセッションの初期化に失敗しました: \(error.localizedDescription)")
         }
     }
 
@@ -560,7 +560,7 @@ final class AudioPlayerManager: ObservableObject {
 
     private func updateNowPlayingInfo() {
         guard let track = currentTrack else { return }
-        let title = SecurityPreferences.shared.hideLockScreenMetadata ? "オーディオ再生中" : track.name
+        let title = SecurityPreferences.shared.hideLockScreenMetadata ? L10n.t("Audio Playing", "オーディオ再生中") : track.name
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,

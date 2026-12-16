@@ -5,6 +5,7 @@ struct FavoritesView: View {
     @EnvironmentObject private var audioPlayer: AudioPlayerManager
     @EnvironmentObject private var securityPrefs: SecurityPreferences
     @EnvironmentObject private var stateStore: SecureStateStore
+    @Environment(\.appLanguage) private var lang
 
     @State private var activeVideoItem: VideoPlaybackItem?
     @State private var activePreviewFile: RemoteFile?
@@ -22,14 +23,14 @@ struct FavoritesView: View {
             if !bridge.hasConfig {
                 emptyCard(
                     icon: "lock.shield.fill",
-                    title: "rclone.conf が未設定です",
-                    subtitle: "「設定」タブから接続設定を行うと、お気に入りのフォルダやファイルにすぐアクセスできます。"
+                    title: lang.t("rclone.conf Not Configured", "rclone.conf が未設定です"),
+                    subtitle: lang.t("Import your configuration from the Settings tab to quickly access favorite folders and files.", "「設定」タブから接続設定を行うと、お気に入りのフォルダやファイルにすぐアクセスできます。")
                 )
             } else if currentRemoteFavorites.isEmpty {
                 emptyCard(
                     icon: "star",
-                    title: "お気に入りはまだありません",
-                    subtitle: "ファイルやフォルダを長押しして「お気に入りに追加」すると、Keychain に暗号化保存されます。"
+                    title: lang.t("No Favorites Yet", "お気に入りはまだありません"),
+                    subtitle: lang.t("Long-press any file or folder and choose \"Add to Favorites\" to save it encrypted in Keychain.", "ファイルやフォルダを長押しして「お気に入りに追加」すると、Keychain に暗号化保存されます。")
                 )
             } else {
                 List {
@@ -59,7 +60,7 @@ struct FavoritesView: View {
                         }
                     } header: {
                         if let remote = bridge.selectedRemote {
-                            Text("\(remote.name) • \(currentRemoteFavorites.count) 件（Keychain 暗号化保護）")
+                            Text(lang.t("\(remote.name) • \(currentRemoteFavorites.count) items (Keychain Encrypted)", "\(remote.name) • \(currentRemoteFavorites.count) 件（Keychain 暗号化保護）"))
                                 .font(.caption.weight(.medium))
                         }
                     }
@@ -73,7 +74,7 @@ struct FavoritesView: View {
                 }
             }
         }
-        .navigationTitle("お気に入り")
+        .navigationTitle(lang.t("Favorites", "お気に入り"))
         .fullScreenCover(item: $activeVideoItem) { item in
             VideoPlayerView(item: item)
                 .environmentObject(bridge)
@@ -88,7 +89,7 @@ struct FavoritesView: View {
             .environmentObject(stateStore)
             .environmentObject(securityPrefs)
         }
-        .alert("エラー", isPresented: Binding(
+        .alert(lang.t("Error", "エラー"), isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {

@@ -8,11 +8,18 @@ enum class MediaKind {
     FOLDER, VIDEO, AUDIO, IMAGE, PDF, TEXT, OTHER
 }
 
-enum class FileSortField(val label: String) {
-    NAME("名前"),
-    SIZE("サイズ"),
-    MOD_TIME("更新日時"),
-    KIND("種類")
+enum class FileSortField {
+    NAME,
+    SIZE,
+    MOD_TIME,
+    KIND;
+
+    fun label(lang: AppLanguage = L10n.current): String = when (this) {
+        NAME -> lang.t("Name", "名前")
+        SIZE -> lang.t("Size", "サイズ")
+        MOD_TIME -> lang.t("Date Modified", "更新日時")
+        KIND -> lang.t("Kind", "種類")
+    }
 }
 
 enum class BrowserViewMode {
@@ -77,7 +84,7 @@ data class RemoteFile(
 
     val formattedSize: String
         get() {
-            if (isDir) return "フォルダ"
+            if (isDir) return L10n.t("Folder", "フォルダ")
             if (size <= 0L) return "0 B"
             val units = arrayOf("B", "KB", "MB", "GB", "TB")
             val digitGroups = (log10(size.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)

@@ -32,11 +32,11 @@ final class TempCacheManager {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await ephemeralSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AppError.previewLoadFailed("ローカルサーバーからデータを取得できませんでした。")
+            throw AppError.previewLoadFailed(L10n.t("Failed to fetch data from the local server.", "ローカルサーバーからデータを取得できませんでした。"))
         }
         if Int64(data.count) > maxBytes {
             let limitStr = ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file)
-            throw AppError.previewLoadFailed("ファイルサイズがプレビュー上限（\(limitStr)）を超えています。")
+            throw AppError.previewLoadFailed(L10n.t("File size exceeds the preview limit (\(limitStr)).", "ファイルサイズがプレビュー上限（\(limitStr)）を超えています。"))
         }
         return data
     }

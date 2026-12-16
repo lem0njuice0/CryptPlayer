@@ -5,6 +5,7 @@ struct AudioPlayerSheet: View {
     @EnvironmentObject private var bridge: RcloneBridgeService
     @EnvironmentObject private var stateStore: SecureStateStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var isDraggingSlider = false
     @State private var dragValue: Double = 0
@@ -33,14 +34,14 @@ struct AudioPlayerSheet: View {
                     }
 
                     VStack(spacing: 6) {
-                        Text(audioPlayer.currentTrack?.name ?? "再生中のトラックなし")
+                        Text(audioPlayer.currentTrack?.name ?? lang.t("No track playing", "再生中のトラックなし"))
                             .font(.title3.weight(.bold))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
 
                         HStack(spacing: 10) {
                             if !audioPlayer.queue.isEmpty {
-                                Text("トラック \(audioPlayer.currentIndex + 1) / \(audioPlayer.queue.count)")
+                                Text(lang.t("Track \(audioPlayer.currentIndex + 1) / \(audioPlayer.queue.count)", "トラック \(audioPlayer.currentIndex + 1) / \(audioPlayer.queue.count)"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -49,7 +50,7 @@ struct AudioPlayerSheet: View {
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.indigo)
                             } else if audioPlayer.sleepTimerOption == .endOfTrack {
-                                Label("曲終了後停止", systemImage: "moon.zzz.fill")
+                                Label(lang.t("Stop after track", "曲終了後停止"), systemImage: "moon.zzz.fill")
                                     .font(.caption)
                                     .foregroundStyle(.indigo)
                             }
@@ -169,12 +170,12 @@ struct AudioPlayerSheet: View {
                             }
 
                             Menu {
-                                Button("オフ") { audioPlayer.setSleepTimer(.off) }
-                                Button("15分後") { audioPlayer.setSleepTimer(.minutes(15)) }
-                                Button("30分後") { audioPlayer.setSleepTimer(.minutes(30)) }
-                                Button("45分後") { audioPlayer.setSleepTimer(.minutes(45)) }
-                                Button("60分後") { audioPlayer.setSleepTimer(.minutes(60)) }
-                                Button("この曲の終了後") { audioPlayer.setSleepTimer(.endOfTrack) }
+                                Button(lang.t("Off", "オフ")) { audioPlayer.setSleepTimer(.off) }
+                                Button(lang.t("In 15 min", "15分後")) { audioPlayer.setSleepTimer(.minutes(15)) }
+                                Button(lang.t("In 30 min", "30分後")) { audioPlayer.setSleepTimer(.minutes(30)) }
+                                Button(lang.t("In 45 min", "45分後")) { audioPlayer.setSleepTimer(.minutes(45)) }
+                                Button(lang.t("In 60 min", "60分後")) { audioPlayer.setSleepTimer(.minutes(60)) }
+                                Button(lang.t("End of track", "この曲の終了後")) { audioPlayer.setSleepTimer(.endOfTrack) }
                             } label: {
                                 Image(systemName: "moon.zzz")
                                     .font(.body.weight(.semibold))
@@ -220,11 +221,11 @@ struct AudioPlayerSheet: View {
                     Spacer()
                 }
             }
-            .navigationTitle("オーディオ再生")
+            .navigationTitle(lang.t("Audio Player", "オーディオ再生"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("閉じる") {
+                    Button(lang.t("Close", "閉じる")) {
                         dismiss()
                     }
                 }
