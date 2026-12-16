@@ -14,8 +14,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "4"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
@@ -38,8 +38,8 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSFaceIDUsageDescription: "暗号化ドライブへのアクセスを保護するために Face ID を使用します。"
-        NSCameraUsageDescription: "QR コードから rclone.conf を読み込むためにカメラを使用します。"
+        NSFaceIDUsageDescription: "Use Face ID to protect access to your encrypted cloud drives."
+        NSCameraUsageDescription: "Use the camera to scan an rclone.conf QR code."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
